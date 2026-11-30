@@ -21,9 +21,14 @@ type Props = {
   /** Next operation to undo: the button only targets this panel's commit. */
   undoTop?: UndoEntry | null
   compact?: boolean
+  /**
+   * Inside a collapsible section that already shows the title: the form
+   * fills the section's height and the message field takes the slack.
+   */
+  embedded?: boolean
 }
 
-export function CommitPanel({ repoId, generation, onMutated, onUndo, undoTop = null, compact = false }: Props) {
+export function CommitPanel({ repoId, generation, onMutated, onUndo, undoTop = null, compact = false, embedded = false }: Props) {
   const { t, plural } = useI18n()
   const [message, setMessage] = useCommitDraft(repoId)
   const [amend, setAmend] = useState(false)
@@ -169,10 +174,10 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, undoTop = n
   }
 
   return (
-    <div className={compact ? styles.compact : shared.root}>
+    <div className={compact ? `${styles.compact} ${embedded ? styles.embedded : ''}` : shared.root}>
       <div className={compact ? styles.stack : shared.columns}>
         <section className={shared.card}>
-          <h2>{t('commit.panel.title')}</h2>
+          {embedded ? null : <h2>{t('commit.panel.title')}</h2>}
           <textarea
             className={shared.textarea}
             value={message}

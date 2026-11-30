@@ -37,3 +37,7 @@
 .successActions button { min-height:26px; padding:3px 8px; font-size:11px; }
 @keyframes commit-success { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
 @media(max-height:760px) and (min-width:1001px) { .compact textarea { min-height:100px; } }
+/* Embedded in a resizable section: the message field absorbs the height. */
+.compact.embedded { flex:1 1 auto; display:flex; flex-direction:column; min-height:0; padding-top:2px; border-top:0; }
+.embedded .stack, .embedded section { flex:1 1 auto; display:flex; flex-direction:column; min-height:0; }
+.embedded textarea { flex:1 1 auto; min-height:72px; max-height:none; resize:none; }
