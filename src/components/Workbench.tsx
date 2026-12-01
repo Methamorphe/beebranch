@@ -19,6 +19,7 @@ import {
   branchIntegrationStart,
   branchRename,
   branchUpstream,
+  commitConfig,
   commitGet,
   diffGet,
   fileContentGet,
@@ -176,6 +177,9 @@ import { WorktreeDialog } from './WorktreeDialog'
 import shared from './p1.module.css'
 import styles from './Workbench.module.css'
 
+/** Graph option: dim commits whose author is not the configured Git user. */
+const HIGHLIGHT_MINE_PREFERENCE = 'ui.graph.highlightMine'
+
 type Props = {
   repo: RepoView | null
   generation: number
@@ -184,6 +188,8 @@ type Props = {
   branchRequest: number
   /** Bumped by Mod+F / palette to open the in-graph find bar. */
   findRequest: number
+  /** Bumped by the "go to HEAD" shortcut / palette entry. */
+  headRequest?: number
   historyRequest: { kind: 'stash' | 'rebase' | 'conflicts'; serial: number } | null
   /** Bumped when the shell asks for the history instead of a docked tool. */
   graphFocus: number
@@ -323,6 +329,7 @@ export function Workbench({
   worktreeRequest,
   branchRequest,
   findRequest,
+  headRequest = 0,
   diffRequest,
   historyRequest,
   graphFocus,
@@ -565,6 +572,22 @@ export function Workbench({
   const checkoutPending = useRef(false)
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   const [multiSelect, setMultiSelect] = useState(false)
+  const [highlightMine, setHighlightMine] = useState(() => {
+    try { return window.localStorage.getItem(HIGHLIGHT_MINE_PREFERENCE) === '1' } catch { return false }
+  })
+  const [userEmail, setUserEmail] = useState<string | null>(null)
+  useEffect(() => {
+    if (!highlightMine || !repoId) return
+    let cancelled = false
+    void commitConfig(repoId)
+      .then((config) => { if (!cancelled) setUserEmail(config.email || null) })
+      .catch(() => { if (!cancelled) setUserEmail(null) })
+    return () => { cancelled = true }
+  }, [highlightMine, repoId])
+  const toggleHighlightMine = (next: boolean) => {
+    setHighlightMine(next)
+    try { window.localStorage.setItem(HIGHLIGHT_MINE_PREFERENCE, next ? '1' : '0') } catch { /* per-session only */ }
+  }
   const [picked, setPicked] = useState<string[]>([])
   /** Graph row that started a shift-click range, until a plain click moves it. */
   const rangeAnchor = useRef<string | undefined>(undefined)
@@ -1085,6 +1108,13 @@ export function Workbench({
    * and never while another operation owns the index.
    */
   const headSha = refs?.head?.oid
+  /** Select and scroll to the checked-out commit, like a click on its branch. */
+  const goToHead = () => {
+    if (!headSha || !onNavigate('graph')) return
+    setHistoryTool(null); setSelected(headSha); setReveal((previous) => ({ sha: headSha, serial: (previous?.serial ?? 0) + 1 })); setWorktreeSelected(false)
+    setComparison(null); setComparePath(null); setLocalDiff(null)
+    if (!graph.commits.some((commit) => commit.sha === headSha)) setRevision(headSha)
+  }
   const amendBlocked =
     Boolean(repo?.state.operation) || Boolean(repo?.state.conflicts.files.length)
   const canAmend = (sha: string) =>
@@ -1201,6 +1231,14 @@ export function Workbench({
       startBranchCreate()
     }
   }, [branchRequest, startBranchCreate, view])
+
+  const previousHeadRequest = useRef(headRequest)
+  useEffect(() => {
+    if (previousHeadRequest.current === headRequest) return
+    previousHeadRequest.current = headRequest
+    if (headRequest === 0) return
+    goToHead()
+  })
 
   const previousFindRequest = useRef(findRequest)
   useEffect(() => {
@@ -2130,6 +2168,10 @@ export function Workbench({
         {repo.state.conflicts.files.length ? ` · ${formatNumber(repo.state.conflicts.files.length)}` : ''}
       </button>
     </ActionMenu>
+        <button type="button" className={styles.headButton} disabled={!headSha}
+          title={t('workbench.graph.goToHeadTitle')} onClick={goToHead}>
+          HEAD
+        </button>
         <select
           value={allRefs ? '__all__' : revision}
           onChange={(event) => {
@@ -2162,6 +2204,14 @@ export function Workbench({
             }}
           />
           {t('workbench.graph.multiSelect')}
+        </label>
+        <label className={styles.viewOption} title={userEmail ? t('workbench.graph.highlightMineTitle', { email: userEmail }) : undefined}>
+          <input
+            type="checkbox"
+            checked={highlightMine}
+            onChange={(event) => toggleHighlightMine(event.target.checked)}
+          />
+          {t('workbench.graph.highlightMine')}
         </label>
         {layout.graph ? (
           <button type="button" onClick={() => onLayoutChange({ graph: null })}>
@@ -2692,6 +2742,7 @@ export function Workbench({
             rows={graph.rows}
             selected={selected}
             reveal={reveal}
+            highlightAuthor={highlightMine ? userEmail : null}
             findHits={findOpen && findQuery.trim() ? findHitSet : undefined}
             mrBadges={badges}
             refEntries={visibleRefs}
