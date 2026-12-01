@@ -54,6 +54,31 @@ export function writeCommitDraft(repoId: string, message: string): void {
   listeners.get(repoId)?.forEach((listener) => listener())
 }
 
+const RECENT_PREFIX = 'ui.commitRecent.'
+const RECENT_LIMIT = 10
+
+/** Messages committed from the panel, newest first, for reuse. */
+export function readRecentCommitMessages(repoId: string): string[] {
+  if (!repoId) return []
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(RECENT_PREFIX + repoId) ?? '[]')
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+export function rememberCommitMessage(repoId: string, message: string): void {
+  const trimmed = message.trim()
+  if (!repoId || !trimmed) return
+  const next = [trimmed, ...readRecentCommitMessages(repoId).filter((item) => item !== trimmed)].slice(0, RECENT_LIMIT)
+  try {
+    window.localStorage.setItem(RECENT_PREFIX + repoId, JSON.stringify(next))
+  } catch {
+    // Storage unavailable: the list simply stays as it was.
+  }
+}
+
 export function subscribeCommitDraft(
   repoId: string,
   listener: Listener,

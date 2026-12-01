@@ -172,6 +172,7 @@ export default function App() {
   const [worktreeRequest, setWorktreeRequest] = useState(0)
   const [branchRequest, setBranchRequest] = useState(0)
   const [findRequest, setFindRequest] = useState(0)
+  const [headRequest, setHeadRequest] = useState(0)
   const [historyRequest, setHistoryRequest] = useState<Parameters<typeof Workbench>[0]['historyRequest']>(null)
   /** Bumped when a repository tab must show the history, not a leftover tool. */
   const [graphFocus, setGraphFocus] = useState(0)
@@ -1628,6 +1629,21 @@ export default function App() {
         },
       },
       {
+        id: 'action-go-to-head',
+        label: t('shell.palette.goToHead'),
+        group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.goToHead),
+        available: Boolean(repoId && repo?.state.head && repo.state.head.kind !== 'unborn'),
+        contextual: graphContext,
+        unavailableReason: t('shell.palette.unavailable.repo'),
+        run: () => {
+          if (!repoId || navigationGuard.current?.() === false) return
+          setLauncherOpen(false)
+          setView('graph')
+          setHeadRequest((value) => value + 1)
+        },
+      },
+      {
         id: 'action-stash',
         label: t('shell.palette.stash'),
         group: t('shell.palette.group.git'),
@@ -1773,6 +1789,7 @@ export default function App() {
     pull: () => runCommand('action-pull'),
     push: () => runCommand('action-push'),
     stash: () => runCommand('action-stash'),
+    goToHead: () => runCommand('action-go-to-head'),
     close: () => {
       setPaletteOpen(false)
     },
@@ -1962,6 +1979,7 @@ export default function App() {
                 worktreeRequest={worktreeRequest}
                 branchRequest={branchRequest}
                 findRequest={findRequest}
+                headRequest={headRequest}
                 historyRequest={historyRequest}
                 graphFocus={graphFocus}
                 diffRequest={diffRequest}

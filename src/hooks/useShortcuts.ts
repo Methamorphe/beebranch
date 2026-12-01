@@ -17,6 +17,7 @@ export type ShortcutHandlers = {
   pull: () => void
   push: () => void
   stash: () => void
+  goToHead: () => void
   close: () => void
   /** `?` outside a field: the shortcut reference. Not configurable. */
   help: () => void

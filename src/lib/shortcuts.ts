@@ -16,6 +16,7 @@ export type ShortcutAction =
   | 'pull'
   | 'push'
   | 'stash'
+  | 'goToHead'
 
 export type ShortcutMap = Record<ShortcutAction, string>
 
@@ -35,6 +36,7 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   pull: 'Mod+Shift+L',
   push: 'Mod+Shift+P',
   stash: 'Mod+Shift+S',
+  goToHead: 'Mod+Shift+H',
 }
 
 /** Catalogue keys resolved with `t` wherever a shortcut is listed. */
@@ -54,6 +56,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, MessageKey> = {
   pull: 'common.shortcut.pull',
   push: 'common.shortcut.push',
   stash: 'common.shortcut.stash',
+  goToHead: 'common.shortcut.goToHead',
 }
 
 type Parsed = {

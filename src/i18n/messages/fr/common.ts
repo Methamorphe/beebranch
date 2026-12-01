@@ -112,6 +112,7 @@ const messages = {
   'common.shortcut.pull': 'Pull de la branche courante',
   'common.shortcut.push': 'Push de la branche courante',
   'common.shortcut.stash': 'Stash des modifications locales',
+  'common.shortcut.goToHead': 'Aller à HEAD',
   'common.shortcutHelp.title': 'Raccourcis clavier',
   'common.shortcutHelp.configurable': 'Personnalisables dans les réglages',
   'common.shortcutHelp.fixed': 'Toujours disponibles',

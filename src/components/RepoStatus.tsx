@@ -1305,7 +1305,7 @@ export function RepoStatus({
             selectionAnchor.current = selectionKey
             select(entry, staged)
           }}>
-          {fileView === 'tree' ? <span className={styles.filename}>{name}</span> : <><span className={styles.folder}>{directory}</span><span className={styles.filename}>{name}</span></>}
+          {fileView === 'tree' ? <span className={styles.filename}>{name}</span> : <><span className={styles.folder}><bdi>{directory}</bdi></span><span className={styles.filename}>{name}</span></>}
         </button>
         {entry.kind === 'unmerged' ? <button type="button" className={styles.stage} onClick={() => onNavigate('conflicts')}>{t('status.row.resolve')}</button> : entry.kind !== 'ignored' ? <button type="button" className={`${styles.stage} ${styles.rowTool}`} disabled={busy} title={staged ? t('status.row.unstageTitle') : t('status.row.stageTitle')} aria-label={staged ? t('status.row.unstageAria', { path: entry.path }) : t('status.row.stageAria', { path: entry.path })} onClick={() => void (staged ? unstage(entry) : stage(entry))}>{staged ? '−' : '+'}</button> : null}
         <ActionMenu label={t('status.row.actionsAria', { path: entry.path })} triggerClassName={styles.rowTool}>

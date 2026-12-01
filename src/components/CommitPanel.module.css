@@ -5,6 +5,11 @@
 .compact textarea { min-height:132px; max-height:200px; padding:10px 12px; font:14px/1.6 var(--sans); }
 .compact textarea::placeholder { color:var(--muted); opacity:.8; }
 .compact p { margin:6px 0 0; font-size:12px; }
+.messageTools { display:flex; align-items:center; gap:4px; margin-top:4px; }
+.messageTools > p { margin:0 0 0 auto !important; }
+.helperMenu { height:24px; min-height:24px; padding:2px 8px; border:0; border-radius:3px; background:transparent; color:var(--muted-strong); font-size:12px; text-transform:none; letter-spacing:0; }
+.helperMenu:hover:not(:disabled) { background:var(--surface-raised); color:var(--text); }
+.recentMenu button { max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .options { margin:5px 0 8px; color:var(--muted); font-size:12px; }
 .options > summary,
 .identity summary {

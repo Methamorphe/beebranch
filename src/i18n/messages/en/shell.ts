@@ -52,6 +52,7 @@ const messages = {
   'shell.palette.pull': 'Pull the current branch',
   'shell.palette.push': 'Push the current branch',
   'shell.palette.stash': 'Stash local changes',
+  'shell.palette.goToHead': 'Go to HEAD (checked-out commit)',
   'shell.palette.toggleTheme': 'Toggle dark / light theme',
   'shell.palette.settings': 'Profiles & settings',
   'shell.palette.createRepo': 'Create a local repository',
