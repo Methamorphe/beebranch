@@ -425,7 +425,7 @@ export function RepoStatus({
   /** Space / Enter on a file row: refreshed every render, read by the window listener. */
   const stageKeyRef = useRef<(row: (typeof navRows)[number]) => boolean>(() => false)
   /** Row to focus once the list has refreshed after a keyboard stage. */
-  const pendingFocusRef = useRef<string | null>(null)
+  const pendingFocusRef = useRef<{ from: string; to: string; until: number } | null>(null)
 
   const select = (entry: StatusEntry, staged: boolean) => {
     navCursorRef.current = `${staged ? 'index' : 'worktree'}:${entry.path}`
@@ -463,13 +463,16 @@ export function RepoStatus({
 
   // After a keyboard stage, hand the focus to the neighbour picked beforehand.
   useEffect(() => {
-    const key = pendingFocusRef.current
-    if (!key) return
-    const row = navRows.find((item) => item.key === key)
-    if (row) {
-      pendingFocusRef.current = null
-      focusNavRow(row)
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    // Expired, or the file is still listed here (partially staged): leave the focus alone.
+    if (Date.now() > pending.until || navRows.some((item) => item.key === pending.from)) {
+      if (Date.now() > pending.until) pendingFocusRef.current = null
+      return
     }
+    pendingFocusRef.current = null
+    const row = navRows.find((item) => item.key === pending.to)
+    if (row) focusNavRow(row)
   }, [navRows])
 
   const navIndexOf = (target: EventTarget | null) => {
@@ -1089,7 +1092,7 @@ export function RepoStatus({
     let neighbour: (typeof navRows)[number] | undefined
     for (let next = index + 1; next < rows.length && !neighbour; next += 1) neighbour = sameGroup(rows[next])
     for (let previous = index - 1; previous >= 0 && !neighbour; previous -= 1) neighbour = sameGroup(rows[previous])
-    pendingFocusRef.current = neighbour?.key ?? null
+    pendingFocusRef.current = neighbour ? { from: row.key, to: neighbour.key, until: Date.now() + 3000 } : null
     void (row.staged ? unstage(row.entry) : stage(row.entry)).then((ok) => {
       if (!ok) pendingFocusRef.current = null
     })
