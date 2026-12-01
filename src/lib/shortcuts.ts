@@ -12,6 +12,10 @@ export type ShortcutAction =
   | 'workspaces'
   | 'undo'
   | 'redo'
+  | 'fetch'
+  | 'pull'
+  | 'push'
+  | 'stash'
 
 export type ShortcutMap = Record<ShortcutAction, string>
 
@@ -27,6 +31,10 @@ export const DEFAULT_SHORTCUTS: ShortcutMap = {
   workspaces: 'Mod+Shift+W',
   undo: 'Mod+Z',
   redo: 'Mod+Shift+Z',
+  fetch: 'Mod+Shift+R',
+  pull: 'Mod+Shift+L',
+  push: 'Mod+Shift+P',
+  stash: 'Mod+Shift+S',
 }
 
 /** Catalogue keys resolved with `t` wherever a shortcut is listed. */
@@ -42,6 +50,10 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, MessageKey> = {
   workspaces: 'common.shortcut.workspaces',
   undo: 'common.shortcut.undo',
   redo: 'common.shortcut.redo',
+  fetch: 'common.shortcut.fetch',
+  pull: 'common.shortcut.pull',
+  push: 'common.shortcut.push',
+  stash: 'common.shortcut.stash',
 }
 
 type Parsed = {

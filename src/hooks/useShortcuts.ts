@@ -13,6 +13,10 @@ export type ShortcutHandlers = {
   workspaces: () => void
   undo: () => void
   redo: () => void
+  fetch: () => void
+  pull: () => void
+  push: () => void
+  stash: () => void
   close: () => void
   /** `?` outside a field: the shortcut reference. Not configurable. */
   help: () => void

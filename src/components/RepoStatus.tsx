@@ -422,6 +422,10 @@ export function RepoStatus({
     clear: () => undefined,
     hasSelection: () => false,
   })
+  /** Space / Enter on a file row: refreshed every render, read by the window listener. */
+  const stageKeyRef = useRef<(row: (typeof navRows)[number]) => boolean>(() => false)
+  /** Row to focus once the list has refreshed after a keyboard stage. */
+  const pendingFocusRef = useRef<string | null>(null)
 
   const select = (entry: StatusEntry, staged: boolean) => {
     navCursorRef.current = `${staged ? 'index' : 'worktree'}:${entry.path}`
@@ -456,6 +460,17 @@ export function RepoStatus({
       select(row.entry, row.staged)
     }
   }
+
+  // After a keyboard stage, hand the focus to the neighbour picked beforehand.
+  useEffect(() => {
+    const key = pendingFocusRef.current
+    if (!key) return
+    const row = navRows.find((item) => item.key === key)
+    if (row) {
+      pendingFocusRef.current = null
+      focusNavRow(row)
+    }
+  }, [navRows])
 
   const navIndexOf = (target: EventTarget | null) => {
     const rows = navRowsRef.current
@@ -554,6 +569,15 @@ export function RepoStatus({
           if (event.shiftKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && row.kind === 'file') {
             selectionApi.current.selectRange(row.key)
           }
+        }
+        return
+      }
+      if ((event.key === ' ' || event.key === 'Enter') && !inFilter && !event.shiftKey && !event.repeat
+        && event.target instanceof HTMLElement && event.target.matches('[data-nav-focus]')) {
+        const row = rows[navIndexOf(event.target)]
+        if (row?.kind === 'file' && stageKeyRef.current(row)) {
+          event.preventDefault()
+          event.stopPropagation()
         }
         return
       }
@@ -1044,6 +1068,32 @@ export function RepoStatus({
     selectRange,
     clear: () => setSelectedKeys(new Set()),
     hasSelection: () => selectedKeys.size > 0,
+  }
+  stageKeyRef.current = (row) => {
+    if (row.kind !== 'file' || busy || row.entry.kind === 'ignored' || row.entry.kind === 'unmerged') {
+      return false
+    }
+    // A selection that contains the focused row moves as a whole, like the
+    // context menu; otherwise only the focused file changes side.
+    if (selectedKeys.has(row.key)) {
+      if (selectedEntries.some((item) => !item.staged)) void bulkStage()
+      if (selectedEntries.some((item) => item.staged)) void bulkUnstage()
+      return true
+    }
+    // Keep the keyboard in the same list: the next file of the group takes the
+    // focus once the moved row has left it.
+    const rows = navRows
+    const index = rows.findIndex((item) => item.key === row.key)
+    const sameGroup = (item: (typeof navRows)[number] | undefined) =>
+      item?.kind === 'file' && item.staged === row.staged ? item : undefined
+    let neighbour: (typeof navRows)[number] | undefined
+    for (let next = index + 1; next < rows.length && !neighbour; next += 1) neighbour = sameGroup(rows[next])
+    for (let previous = index - 1; previous >= 0 && !neighbour; previous -= 1) neighbour = sameGroup(rows[previous])
+    pendingFocusRef.current = neighbour?.key ?? null
+    void (row.staged ? unstage(row.entry) : stage(row.entry)).then((ok) => {
+      if (!ok) pendingFocusRef.current = null
+    })
+    return true
   }
   const modifierLabel = IS_MAC ? '⌘' : 'Ctrl'
   const bulkStage = async () => {

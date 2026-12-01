@@ -51,6 +51,7 @@ const messages = {
   'shell.palette.fetchAll': 'Fetch tous les remotes',
   'shell.palette.pull': 'Pull la branche courante',
   'shell.palette.push': 'Push la branche courante',
+  'shell.palette.stash': 'Stash des modifications locales',
   'shell.palette.toggleTheme': 'Basculer le thème sombre / clair',
   'shell.palette.settings': 'Profils et réglages',
   'shell.palette.createRepo': 'Créer un dépôt local',
@@ -324,6 +325,7 @@ const messages = {
   'shell.home.localCode': 'Votre code reste sur votre machine.',
   'shell.home.connectGitlab': 'Connecter GitLab →',
   'shell.home.connectGithub': 'Connecter GitHub →',
+  'shell.home.connectAzure': 'Connecter Azure DevOps →',
 
   'shell.init.title': 'Créer un dépôt local',
   'shell.init.close': 'Fermer la création du dépôt',

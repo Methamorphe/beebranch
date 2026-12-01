@@ -48,6 +48,7 @@ import {
   repoOpen,
   repoRefresh,
   redoApply,
+  stashCreate,
   stashList,
   syncFetch,
   syncFetchAll,
@@ -1532,6 +1533,7 @@ export default function App() {
         id: 'action-fetch',
         label: t('shell.palette.fetch'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.fetch),
         available: Boolean(repoId),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.repo'),
@@ -1562,6 +1564,7 @@ export default function App() {
         id: 'action-pull',
         label: t('shell.palette.pull'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.pull),
         available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
@@ -1590,6 +1593,7 @@ export default function App() {
         id: 'action-push',
         label: t('shell.palette.push'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.push),
         available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
@@ -1621,6 +1625,22 @@ export default function App() {
             }
             setError(presentError(cause))
           })
+        },
+      },
+      {
+        id: 'action-stash',
+        label: t('shell.palette.stash'),
+        group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.stash),
+        available: Boolean(repoId && !repo?.state.operation),
+        contextual: graphContext,
+        unavailableReason: t('shell.palette.unavailable.repo'),
+        run: () => {
+          if (repoId) {
+            void stashCreate({ repoId, includeUntracked: true })
+              .then(() => refresh())
+              .catch((cause) => setError(presentError(cause)))
+          }
         },
       },
       {
@@ -1724,6 +1744,11 @@ export default function App() {
 
   useZoom()
 
+  const runCommand = (id: string) => {
+    const command = commands.find((item) => item.id === id)
+    if (command && command.available !== false) command.run()
+  }
+
   useShortcuts({
     palette: () => setPaletteOpen(true),
     settings: () => {
@@ -1743,6 +1768,11 @@ export default function App() {
     workspaces: () => setWorkspaceMenuOpen(true),
     undo: () => void performUndo('undo'),
     redo: () => void performUndo('redo'),
+    // Same paths as the palette, so availability and confirmations match.
+    fetch: () => runCommand('action-fetch'),
+    pull: () => runCommand('action-pull'),
+    push: () => runCommand('action-push'),
+    stash: () => runCommand('action-stash'),
     close: () => {
       setPaletteOpen(false)
     },

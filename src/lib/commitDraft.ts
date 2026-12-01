@@ -5,22 +5,52 @@
  * The draft outlives both components (switching views, closing the inspector)
  * and both editors observe the same value, so typing in the graph is visible
  * in the panel and vice versa.
+ *
+ * Each draft is mirrored in `localStorage` under the repository id (derived
+ * from its worktree path), so a message being written survives a restart of
+ * the application. An empty draft removes the entry.
  */
 
 import { useCallback, useSyncExternalStore } from 'react'
 
 type Listener = () => void
 
+const STORAGE_PREFIX = 'ui.commitDraft.'
+
 const drafts = new Map<string, string>()
 const listeners = new Map<string, Set<Listener>>()
 
+function loadStoredDraft(repoId: string): string {
+  try {
+    return window.localStorage.getItem(STORAGE_PREFIX + repoId) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+function storeDraft(repoId: string, message: string): void {
+  try {
+    if (message === '') window.localStorage.removeItem(STORAGE_PREFIX + repoId)
+    else window.localStorage.setItem(STORAGE_PREFIX + repoId, message)
+  } catch {
+    // Storage unavailable or full: the in-memory draft still works.
+  }
+}
+
 export function readCommitDraft(repoId: string): string {
-  return drafts.get(repoId) ?? ''
+  if (!repoId) return ''
+  let draft = drafts.get(repoId)
+  if (draft === undefined) {
+    draft = loadStoredDraft(repoId)
+    drafts.set(repoId, draft)
+  }
+  return draft
 }
 
 export function writeCommitDraft(repoId: string, message: string): void {
-  if (readCommitDraft(repoId) === message) return
+  if (!repoId || readCommitDraft(repoId) === message) return
   drafts.set(repoId, message)
+  storeDraft(repoId, message)
   listeners.get(repoId)?.forEach((listener) => listener())
 }
 
