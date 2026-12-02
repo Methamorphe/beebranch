@@ -9,8 +9,10 @@ import {
   assembleRegions,
   choiceKind,
   countMarkers,
+  firstMarkerLine,
   pairConflictLines,
   presetChoice,
+  regionSpans,
   sideNames,
   sortieWindow,
 } from '../src/components/conflictResolution.ts'
@@ -108,5 +110,19 @@ const waiting = sortieWindow(working, regions, {}, 0)
 assert.equal(waiting.find((line) => line.role === 'pending')?.number, 2)
 assert.equal(waiting.find((line) => line.role === 'pending')?.end, 6)
 assert.equal(waiting.some((line) => line.role === 'focus'), false)
+
+// Editor focus: spans match the assembled text, whatever was decided before.
+const spansUndecided = regionSpans(regions, {})
+assert.deepEqual(spansUndecided[0], { start: 2, end: 6 })
+assert.deepEqual(spansUndecided[1], { start: 8, end: 12 })
+const picked = { 0: presetChoice(regions[0], 'ours') }
+const spansPicked = regionSpans(regions, picked)
+assert.deepEqual(spansPicked[0], { start: 2, end: 2 })
+assert.deepEqual(spansPicked[1], { start: 4, end: 8 })
+const assembled = assembleRegions(working, regions, picked).split('\n')
+assert.equal(assembled[spansPicked[0].start - 1], 'version: 1.13')
+assert.equal(assembled[spansPicked[1].start - 1], '<<<<<<< Updated upstream')
+assert.equal(firstMarkerLine(assembleRegions(working, regions, picked)), 4)
+assert.equal(firstMarkerLine('no markers\nhere'), null)
 
 console.log('conflict-resolution-check: ok')

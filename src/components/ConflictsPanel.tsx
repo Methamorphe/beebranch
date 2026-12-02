@@ -15,12 +15,15 @@ import {
 import { errorMessage } from '../ipc/client'
 import type { ConflictRegion, ConflictView, InProgressOperation, RepoState } from '../types/git'
 import { ConfirmBar } from './ConfirmBar'
+import { LineEditor } from './LineEditor'
 import {
   assembleRegions,
   choiceKind,
   countMarkers,
+  firstMarkerLine,
   pairConflictLines,
   presetChoice,
+  regionSpans,
   sideNames,
   sortieWindow,
   type Choices,
@@ -376,6 +379,18 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const sortieLines = activeRegion
     ? sortieWindow(working, regions, regionChoices, activeRegion.index)
     : []
+  // The editor opens on the conflict being worked on, not on line 1. Once the
+  // text was typed by hand the block offsets no longer apply: use the first
+  // marker still present instead.
+  const editorFocus = (() => {
+    const base = `${selected}|${signature}|${activeRegion?.index ?? -1}|${editing ? 1 : 0}`
+    if (activeRegion && !manualEdit) {
+      const span = regionSpans(regions, regionChoices)[activeRegion.index]
+      if (span) return { start: span.start, end: Math.max(span.start, span.end), key: base }
+    }
+    const marker = firstMarkerLine(content)
+    return marker ? { start: marker, end: marker, key: base } : null
+  })()
   const showRegion = (index: number) => {
     setActive(index)
     regionsRef.current
@@ -754,17 +769,16 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
                     ))}
                   </div>
                 ) : (
-                <textarea
-                  className={regions.length ? p2.sortieEditor : undefined}
+                <LineEditor
                   value={content}
                   disabled={!editable}
-                  onChange={(event) => {
-                    setContent(event.target.value)
+                  onChange={(next) => {
+                    setContent(next)
                     setManualEdit(true)
                     markDirty()
                   }}
-                  spellCheck={false}
-                  aria-label={t('ops.conflicts.resolveAria')}
+                  ariaLabel={t('ops.conflicts.resolveAria')}
+                  focus={editorFocus}
                 />
                 )}
                 <div className={p2.footer}>
