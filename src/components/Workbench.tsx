@@ -3309,21 +3309,25 @@ export function Workbench({
                   ? action('pull', 'sync', t('workbench.refMenu.pullFastForwardOnly'), () => {
                       const entry = refMenu.entry
                       setRefMenu(null)
-                      const remote = pushTarget(entry).remote
+                      // Pull from the branch the upstream points to, not from a
+                      // remote branch named like the local one.
+                      const tracked = upstreamTarget(entry)
+                      const remote = tracked?.remote ?? pushTarget(entry).remote
+                      const remoteBranch = tracked?.branch ?? entry.name
                       void confirmOperation({
                         title: t('workbench.operationPreview.title.pull', {
-                          branch: entry.name,
+                          branch: remoteBranch,
                           remote,
                         }),
                         confirmLabel: t('workbench.operationPreview.action.pull'),
-                        operation: { kind: 'pull', remote, branch: entry.name },
+                        operation: { kind: 'pull', remote, branch: remoteBranch },
                       }).then((confirmed) => {
                         if (!confirmed) return
                         void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), () =>
                           syncPull({
                             repoId,
                             remote,
-                            branch: entry.name,
+                            branch: remoteBranch,
                             strategy: 'ffOnly',
                           }),
                         )
