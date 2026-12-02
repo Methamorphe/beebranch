@@ -91,6 +91,8 @@ type Props = {
   rows: GraphRow[]
   selected?: string
   reveal?: { sha: string; serial: number }
+  /** Author email to keep at full opacity; other commits are dimmed. */
+  highlightAuthor?: string | null
   /** SHAs matching the in-graph find query; drawn with a soft row tint. */
   findHits?: ReadonlySet<string>
   mrBadges?: Record<string, MrBadge>
@@ -414,6 +416,7 @@ export function GraphCanvas({
   rows,
   selected,
   reveal,
+  highlightAuthor = null,
   findHits,
   mrBadges,
   onSelect,
@@ -567,6 +570,12 @@ export function GraphCanvas({
     () => focusTip ? graphBranchFocus(commits, rows, focusTip) : null,
     [commits, rows, focusTip],
   )
+  /** Commits by someone else while "highlight my commits" is on. */
+  const mineDimmed = useMemo(() => {
+    const email = highlightAuthor?.trim().toLowerCase()
+    if (!email) return null
+    return new Set(commits.filter((commit) => commit.author.email.toLowerCase() !== email).map((commit) => commit.sha))
+  }, [commits, highlightAuthor])
   const hoverBranch = useCallback((tip: string | null) => {
     if (focusCandidate.current === tip) return
     focusCandidate.current = tip
@@ -704,7 +713,9 @@ export function GraphCanvas({
       pin ? (lane === 0 ? pin.lane : lane === pin.lane ? 0 : lane) : lane
     const laneAt = (lane: number, index: number) =>
       pin && index > pin.row ? swapLane(lane) : lane
-    const alphaFor = (sha: string) => !branchFocus || branchFocus.ancestors.has(sha) ? 1 : UNFOCUSED_ALPHA
+    const alphaFor = (sha: string) => branchFocus
+      ? branchFocus.ancestors.has(sha) ? 1 : UNFOCUSED_ALPHA
+      : mineDimmed?.has(sha) ? UNFOCUSED_ALPHA : 1
     const stemLit = (sha: string, index: number) =>
       isHeadCommit(commits[index] ?? { refs: [] })
       || hoveredRef.current === index
@@ -1140,7 +1151,7 @@ export function GraphCanvas({
     for (const x of [col.refs, col.refs + col.graph, ...(col.author ? [width - col.author - col.date] : []), ...(col.date ? [width - col.date] : [])]) {
       if (x > 0) { context.beginPath(); context.moveTo(x + .5, 0); context.lineTo(x + .5, height); context.stroke() }
     }
-  }, [commits, rows, selected, findHits, mrBadges, picked, maxLanes, layout, decorations, closestBranches, pin, locale, dateFormat, branchFocus, contentWidth])
+  }, [commits, rows, selected, findHits, mrBadges, picked, maxLanes, layout, decorations, closestBranches, pin, locale, dateFormat, branchFocus, contentWidth, mineDimmed])
 
   useLayoutEffect(() => {
     drawRef.current = draw

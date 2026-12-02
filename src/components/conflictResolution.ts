@@ -56,6 +56,35 @@ export function assembleRegions(
   return out.join('\n')
 }
 
+/**
+ * 1-based line span of each region inside `assembleRegions(...)`. A decided
+ * region that keeps no line spans zero lines: `end === start - 1`.
+ */
+export function regionSpans(
+  regions: ConflictRegion[],
+  choices: Choices,
+): Record<number, { start: number; end: number }> {
+  const spans: Record<number, { start: number; end: number }> = {}
+  let shift = 0
+  for (const region of regions) {
+    const choice = choices[region.index]
+    const original = region.end - region.start + 1
+    const length = !choice
+      ? original
+      : (chosenLines(region, choice) ?? []).length
+    const start = region.start + shift
+    spans[region.index] = { start, end: start + length - 1 }
+    shift += length - original
+  }
+  return spans
+}
+
+/** First column-zero conflict marker line (1-based), or null. */
+export function firstMarkerLine(content: string): number | null {
+  const at = content.split('\n').findIndex((line) => line.startsWith('<<<<<<<'))
+  return at < 0 ? null : at + 1
+}
+
 export type DiffToken = { text: string; changed: boolean }
 export type DiffCell = { kind: 'same' | 'change' | 'pad'; tokens: DiffToken[] }
 export type DiffRow = { ours: DiffCell; theirs: DiffCell }
