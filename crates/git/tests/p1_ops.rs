@@ -239,6 +239,46 @@ fn discard_patch_roundtrips_binary_and_deleted_files_without_touching_other_chan
 }
 
 #[test]
+fn restores_one_stash_path_and_keeps_stash_and_index() {
+    let fixture = dirty_fixture();
+    fixture.write("a.txt", "stashed tracked\n");
+    fixture.write("draft.txt", "stashed untracked\n");
+    stash::create(fixture.runner(), fixture.path(), "two files", true, &[]).unwrap();
+    let entries = stash::list(fixture.runner(), fixture.path()).unwrap();
+    let sha = &entries[0].sha;
+    let tracked = stash::file_preview(fixture.runner(), fixture.path(), sha, "a.txt").unwrap();
+    assert!(!tracked.collision);
+    stash::restore_file(
+        fixture.runner(),
+        fixture.path(),
+        sha,
+        "a.txt",
+        tracked.fingerprint.as_deref(),
+    )
+    .unwrap();
+    assert_eq!(file_content(&fixture, ":a.txt"), "base\n");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("a.txt")).unwrap(),
+        "stashed tracked\n"
+    );
+    assert!(!fixture.path().join("draft.txt").exists());
+    fixture.write("draft.txt", "colliding draft\n");
+    let error =
+        stash::restore_file(fixture.runner(), fixture.path(), sha, "draft.txt", None).unwrap_err();
+    assert_eq!(error.code, "stash.file_collision");
+    std::fs::remove_file(fixture.path().join("draft.txt")).unwrap();
+    stash::restore_file(fixture.runner(), fixture.path(), sha, "draft.txt", None).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("draft.txt")).unwrap(),
+        "stashed untracked\n"
+    );
+    assert_eq!(
+        stash::list(fixture.runner(), fixture.path()).unwrap(),
+        entries
+    );
+}
+
+#[test]
 fn never_discards_an_untracked_file() {
     let fixture = dirty_fixture();
     fixture.write("untracked.txt", "keep me\n");

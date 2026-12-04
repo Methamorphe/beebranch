@@ -606,6 +606,7 @@ const errors: Record<keyof typeof fr, ErrorCopy> = {
   'remote.url_has_credentials': { message: 'The remote URL must not contain a password.', remediation: 'Use a credential helper or an SSH key; no secret is stored in the URL.' },
   'repo.closed': { message: 'The repository session is closed.', remediation: 'Reopen the repository from the home screen.' },
   'search.content_failed': { message: 'The content search failed.' },
+  'stash.file_collision': { message: 'The file {path} already contains local changes.' },
   'stash.apply_failed': { message: 'The stash could not be applied.', remediation: 'Resolve the repository state, then try again.' },
   'submodule.url_has_credentials': { message: 'The submodule URL must not contain a password.' },
   'tag.create_failed': { message: 'The tag could not be created.', remediation: 'Check that the name is valid and not already used; the details contain Git’s output.' },

@@ -36,6 +36,9 @@ import {
   tagDelete,
   tagPush,
   stashList,
+  stashFilePreview,
+  stashRename,
+  stashRestoreFile,
   stashApply,
   stashCreate,
   stashDrop,
@@ -641,6 +644,10 @@ export function Workbench({
   const [pendingTagDelete, setPendingTagDelete] = useState<RefEntry | null>(null)
   const [pendingDelete, setPendingDelete] = useState<RefEntry | null>(null)
   /** Stash entry awaiting an irreversible drop confirmation. */
+  const [stashName, setStashName] = useState<{ sha: string; value: string } | null>(null)
+  const [stashFile, setStashFile] = useState<{
+    sha: string; path: string; collision: boolean; fingerprint: string | null
+  } | null>(null)
   const [pendingStashDrop, setPendingStashDrop] = useState<{ selector: string; sha: string } | null>(null)
   const [dropMenu, setDropMenu] = useState<DropMenuState | null>(null)
   const [pendingRebase, setPendingRebase] = useState<PendingRebase | null>(null)
@@ -2795,6 +2802,11 @@ export function Workbench({
                   ? (diffRequest.focusPath ?? diffRequest.path)
                   : undefined
               }
+              onRestoreStashFile={(sha, path) => {
+                void stashFilePreview(repoId, sha, path)
+                  .then((preview) => setStashFile({ ...preview, sha }))
+                  .catch((cause) => setActionError(presentError(cause)))
+              }}
               onShowDiff={(sha, path) =>
                 onOpenDiff(
                   path
@@ -2840,6 +2852,10 @@ export function Workbench({
                       stashPop(repoId, selector),
                     )
                   })
+                })}
+                {action('stash-rename', 'stash', t('workbench.stashName.title'), () => {
+                  setStashName({ sha: contextMenu.commit.sha, value: contextMenu.commit.subject })
+                  closeMenu()
                 })}
                 {separator('stash-copy')}
                 {action('copy-sha', 'patches', t('workbench.menu.copySha'), () => {
@@ -3735,6 +3751,42 @@ export function Workbench({
         busy={integrationBusy}
         onCancel={() => setMergeRemoteRequest(null)}
         onConfirm={(name) => void confirmMergeRemote(name)}
+      />
+      <ConfirmBar
+        open={stashName !== null}
+        title={t('workbench.stashName.title')}
+        consequence={t('workbench.stashName.hint')}
+        confirmLabel={t('common.save')}
+        onCancel={() => setStashName(null)}
+        onConfirm={() => {
+          if (!stashName) return
+          void runAction(t('workbench.stashName.saved'), () =>
+            stashRename(repoId, stashName.sha, stashName.value))
+          setStashName(null)
+        }}
+      >
+        <label>
+          {t('workbench.stashName.label')}
+          <input value={stashName?.value ?? ''} maxLength={160}
+            onChange={(event) => {
+              const value = event.target.value
+              setStashName((current) => current ? { ...current, value } : current)
+            }} />
+        </label>
+      </ConfirmBar>
+      <ConfirmBar
+        open={stashFile !== null}
+        title={t('workbench.stashFile.restore', { path: stashFile?.path ?? '' })}
+        consequence={t(stashFile?.collision ? 'workbench.stashFile.collision' : 'workbench.stashFile.hint')}
+        confirmLabel={t('workbench.stashFile.action')}
+        confirmDisabled={Boolean(stashFile?.collision)}
+        onCancel={() => setStashFile(null)}
+        onConfirm={() => {
+          if (!stashFile || stashFile.collision) return
+          void runAction(t('workbench.stashFile.restored', { path: stashFile.path }), () =>
+            stashRestoreFile(repoId, stashFile.sha, stashFile.path, stashFile.fingerprint))
+          setStashFile(null)
+        }}
       />
       <ConfirmBar
         open={pendingStashDrop !== null}
