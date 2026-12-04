@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+base64.workspace = true
 beebranch-core = { path = "../core" }
 serde.workspace = true
 tracing.workspace = true

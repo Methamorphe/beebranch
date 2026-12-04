@@ -451,6 +451,8 @@ const messages = {
   'ops.recovery.revertInterrupted': 'revert interrompu',
   'ops.recovery.sequencerInterrupted': 'séquence {sequencer} interrompue',
   'ops.recovery.bisectRunning': 'bisect en cours',
+  'ops.recovery.discardedChanges': 'Modifications abandonnées',
+  'ops.recovery.exportDiscard': 'Exporter le patch de récupération',
   'ops.recovery.title': 'Reprise après interruption',
   'ops.recovery.intro':
     'Vérifiez les opérations interrompues avant de reprendre votre travail. Les verrous détectés restent en place jusqu’à votre intervention.',

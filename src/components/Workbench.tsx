@@ -1582,7 +1582,7 @@ export function Workbench({
     if (toolView === 'recovery') {
       return (
         <div className={styles.content}>
-          <RecoveryPanel onOpenRepo={onOpenRepo} />
+          <RecoveryPanel repoId={repoId ?? undefined} onOpenRepo={onOpenRepo} />
         </div>
       )
     }

@@ -195,6 +195,50 @@ fn discard_requires_the_displayed_fingerprint() {
 }
 
 #[test]
+fn discard_patch_roundtrips_binary_and_deleted_files_without_touching_other_changes() {
+    let fixture = dirty_fixture();
+    let binary = fixture.path().join("blob.bin");
+    std::fs::write(&binary, [0, 1, 200]).unwrap();
+    fixture.run(GitSubcommand::Add, &["blob.bin"], &[]);
+    fixture
+        .runner()
+        .run(
+            &CommandSpec::new(GitSubcommand::Commit, fixture.path())
+                .args(["-F", "-"])
+                .stdin(beebranch_git::StdinMode::Bytes(b"binary\n".to_vec())),
+        )
+        .unwrap()
+        .ensure_success()
+        .unwrap();
+    std::fs::write(&binary, [0, 2, 255]).unwrap();
+    std::fs::remove_file(fixture.path().join("a.txt")).unwrap();
+    let draft = fixture.path().join("draft.txt");
+    std::fs::write(&draft, "unrelated\n").unwrap();
+    let selections: Vec<_> = ["blob.bin", "a.txt"]
+        .into_iter()
+        .map(|path| PathSelection {
+            path: path.into(),
+            hunks: Vec::new(),
+        })
+        .collect();
+    let paths = selections
+        .iter()
+        .map(|selection| selection.path.clone())
+        .collect::<Vec<_>>();
+    let expected = index::fingerprints(fixture.path(), &paths).unwrap();
+    let (_, patch) =
+        index::prepare_discard(fixture.runner(), fixture.path(), &selections, &expected).unwrap();
+
+    index::apply_worktree_patch(fixture.runner(), fixture.path(), &patch, true).unwrap();
+    assert_eq!(std::fs::read(&binary).unwrap(), [0, 1, 200]);
+    assert!(fixture.path().join("a.txt").is_file());
+    index::apply_worktree_patch(fixture.runner(), fixture.path(), &patch, false).unwrap();
+    assert_eq!(std::fs::read(&binary).unwrap(), [0, 2, 255]);
+    assert!(!fixture.path().join("a.txt").exists());
+    assert_eq!(std::fs::read_to_string(draft).unwrap(), "unrelated\n");
+}
+
+#[test]
 fn never_discards_an_untracked_file() {
     let fixture = dirty_fixture();
     fixture.write("untracked.txt", "keep me\n");
