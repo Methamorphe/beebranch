@@ -6,6 +6,7 @@ pub mod branches;
 pub mod commit;
 pub mod forge_diff;
 pub mod git_executable;
+pub mod gitflow;
 pub mod github;
 pub mod github_advanced;
 pub mod github_pr;

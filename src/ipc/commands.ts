@@ -92,6 +92,36 @@ export function sparseUpdate(repoId: string, update: SparseUpdate) {
   return call<MutationResult<SparseView>>('sparse_update', { repoId, update })
 }
 
+export type GitflowCategory = 'feature' | 'release' | 'hotfix'
+export type GitflowSettings = { enabled: boolean; production: string; integration: string }
+export type GitflowPlan = {
+  source: string
+  sourceSha: string
+  steps: { branch: string; before: string; after?: string | null }[]
+  tag?: string | null
+}
+type GitflowView = {
+  settings: GitflowSettings
+  job?: { owner: string; plan: GitflowPlan; inFlight?: number | null; done: boolean; sourceDeleted: boolean } | null
+}
+export type GitflowAction =
+  | ({ kind: 'configure' } & GitflowSettings)
+  | { kind: 'start'; category: GitflowCategory; name: string }
+  | { kind: 'finish'; plan: GitflowPlan }
+  | { kind: 'resume' | 'closePlan' | 'deleteSource' }
+
+export function gitflowView(repoId: string) {
+  return call<GitflowView>('gitflow_view', { repoId })
+}
+
+export function gitflowPreview(repoId: string, source: string, tag: string) {
+  return call<GitflowPlan>('gitflow_preview', { repoId, source, tag })
+}
+
+export function gitflowRun(repoId: string, action: GitflowAction) {
+  return call<MutationResult<GitflowView>>('gitflow_run', { repoId, action })
+}
+
 export function gitExecutable() {
   return call<{ configured?: string | null; active?: string | null; version?: string | null; fallback: boolean }>('git_executable')
 }

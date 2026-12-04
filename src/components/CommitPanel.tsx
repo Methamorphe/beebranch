@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { commitConfig, commitCreate, commitTemplate, saveCommitTemplate, statusGet, type CommitTemplateSettings } from '../ipc/commands'
+import { commitConfig, commitCreate, commitGet, commitTemplate, saveCommitTemplate, statusGet, type CommitTemplateSettings } from '../ipc/commands'
 import { presentError, type PresentedError } from '../ipc/client'
 import { recoveryFor } from '../lib/errorRecovery'
 import { ErrorNotice } from './ui/ErrorNotice'
@@ -62,7 +62,8 @@ type Props = {
 export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted, pushDestination, onPublish, compact = false }: Props) {
   const { t, plural } = useI18n()
   const toasts = useToasts()
-  const [message, setMessage] = useCommitDraft(repoId)
+  const [draftMessage, setMessage] = useCommitDraft(repoId)
+  const [amendDraft, setAmendDraft] = useState<{ sha: string; message: string } | null>(null)
   const [amend, setAmend] = useState(false)
   const [pushAfter, setPushAfter] = useState(false)
   const [keepMessage, setKeepMessage] = useState(false)
@@ -124,9 +125,24 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
     }
   }, [repoId, generation])
 
+  const headSha = status?.branch.oid
+  const editingAmend = amend && amendDraft?.sha === headSha ? amendDraft : null
+  const message = amend ? editingAmend?.message ?? '' : draftMessage
+
+  useEffect(() => {
+    if (!amend || !headSha) return
+    let disposed = false
+    void commitGet(repoId, headSha).then(({ data }) => {
+      if (!disposed) setAmendDraft((current) => current?.sha === headSha
+        ? current : { sha: headSha, message: data.message.trimEnd() })
+    }).catch((cause) => { if (!disposed) setError(presentError(cause)) })
+    return () => { disposed = true }
+  }, [amend, headSha, repoId])
+
   const canSubmit =
     !busy &&
     Boolean(status) &&
+    (!amend || Boolean(editingAmend)) &&
     (status?.counts.conflicted ?? 0) === 0 &&
     (allowEmpty || amend || (status?.counts.staged ?? 0) > 0) &&
     (message.trim().length > 0 || (amend && keepMessage))
@@ -179,7 +195,8 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
         skipHooks,
       })
       setHookLog([])
-      setMessage(template?.effective ?? '')
+      if (!amend) setMessage(template?.effective ?? '')
+      setAmendDraft(null)
       setAmend(false)
       setKeepMessage(false)
       setAllowEmpty(false)
@@ -212,7 +229,11 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
           <textarea
             className={shared.textarea}
             value={message}
-            onChange={(event) => setMessage(event.target.value)}
+            disabled={amend && !editingAmend}
+            onChange={(event) => {
+              if (editingAmend) setAmendDraft({ ...editingAmend, message: event.target.value })
+              else setMessage(event.target.value)
+            }}
             onKeyDown={(event) => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
                 event.preventDefault()
@@ -233,7 +254,7 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
               <input
                 type="checkbox"
                 checked={amend}
-                onChange={(event) => setAmend(event.target.checked)}
+                onChange={(event) => { setAmend(event.target.checked); setAmendDraft(null) }}
               />
               {t('commit.panel.amend')}
             </label>
