@@ -773,11 +773,16 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await pickCommitType('fix')
   await check('commit-type-replaces-prefix', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'fix: ajouter le bouton HEAD'`)
   const descriptionHeight = `document.querySelector('textarea[aria-label="Description (facultative)"]').getBoundingClientRect().height`
-  await check('commit-description-has-more-room-at-desktop-size', `(${descriptionHeight}) >= 56 && (${descriptionHeight}) <= 122`)
+  await check('commit-description-has-more-room-at-desktop-size', `(${descriptionHeight}) >= 56`)
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 2400, height: 1600, deviceScaleFactor: 1, mobile: false,
   })
-  await check('commit-description-height-is-capped-in-tall-windows', `(${descriptionHeight}) >= 90 && (${descriptionHeight}) <= 122`)
+  await check('commit-section-height-is-capped-in-tall-windows', `(() => {
+    const section = document.querySelector('[data-section="commit"]')
+    const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
+    const bounds = section.getBoundingClientRect()
+    return bounds.height <= 270 && (${descriptionHeight}) >= 56 && submit.getBoundingClientRect().bottom <= bounds.bottom
+  })()`)
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
   })

@@ -76,10 +76,6 @@
   flex: 1 0 auto;
 }
 
-.embedded .messageFields {
-  max-height: 155px;
-}
-
 .embedded .messageFields textarea {
   resize: none;
 }

@@ -73,6 +73,12 @@
 .clean strong { color:var(--text); font-size:14px; }
 .clean p { max-width:240px; margin:0; font-size:13px; }
 
+@media (width > 700px) and (height > 720px) {
+  .commitSection {
+    max-height: 270px;
+  }
+}
+
 @media (max-width: 700px), (max-height: 720px) {
   .fileList {
     min-height: 0;
