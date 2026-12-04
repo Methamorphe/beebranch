@@ -1254,9 +1254,9 @@ try {
         : original(command, args)
   })()`)
   const setCommitMessage = async (value) => evaluate(client, `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     if (!editor) return false
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(editor, ${JSON.stringify(value)})
     editor.dispatchEvent(new Event('input', { bubbles: true }))
     return true
@@ -1360,7 +1360,7 @@ try {
   }
   await screenshot(client, 'p1-views.png')
   const markers = {
-    Commit: ['Nouveau commit', 'Options du commit'],
+    Commit: ['Nouveau commit', 'Options'],
     Synchronisation: ['Remote et branche', 'Progression'],
     Stashes: ['Créer un stash', 'Stashes'],
     'Deep search': ['Recherche approfondie'],
@@ -1761,7 +1761,7 @@ try {
   await evaluate(client, `document.querySelector('button[aria-pressed="false"]').click()`)
   await delay(100)
   const graphComposer = await evaluate(client, `(() => {
-    const composer = document.querySelector('textarea[aria-label="Message de commit"]')
+    const composer = document.querySelector('input[aria-label="Résumé du commit"]')
     const b = composer?.getBoundingClientRect()
     return { top:b?.top, bottom:b?.bottom, height:b?.height, viewport:innerHeight, children:[...document.querySelector('[aria-label="Préparation du prochain commit"]').children].map(e => ({ class:e.className, top:e.getBoundingClientRect().top, height:e.getBoundingClientRect().height })) }
   })()`)
@@ -1783,7 +1783,7 @@ try {
   await evaluate(client, `(() => {
     const canvas = document.querySelector('canvas')
     const scroll = canvas.parentElement
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     window.__commitTypingSamples = []
     window.__sampleCommitTyping = true
     window.__typingCanvas = canvas
@@ -1803,7 +1803,7 @@ try {
   const typingFrames = await evaluate(client, `window.__sampleCommitTyping = false; window.__commitTypingSamples`)
   assertUI('commit-typing-keeps-graph-stable', typingFrames.length > 0 && typingFrames.every((sample) => sample.focus && sample.sameCanvas && sample.scroll === typingFrames[0].scroll && Math.abs(sample.top - typingFrames[0].top) < 1 && Math.abs(sample.left - typingFrames[0].left) < 1 && sample.width === typingFrames[0].width && sample.height === typingFrames[0].height))
   await screenshot(client, 'ux-commit-typing-stable.png')
-  await fill('textarea[aria-label="Message de commit"]', '')
+  await fill('input[aria-label="Résumé du commit"]', '')
   await evaluate(client, `document.querySelector('canvas').parentElement.scrollTop = 0`)
 
   assertUI('no-dedicated-changes-tab', await evaluate(client, `!document.querySelector('aside button[data-view="status"]')`))
@@ -2057,7 +2057,7 @@ try {
   assertUI('inspector-can-close', await evaluate(client, `!document.querySelector('aside[aria-label="Détail du commit"]')`))
 
   await go('status')
-  await fill('textarea[aria-label="Message de commit"]', 'fix: conserver mon brouillon')
+  await fill('input[aria-label="Résumé du commit"]', 'fix: conserver mon brouillon')
   await go('graph')
   await go('status')
   assertUI('draft-survives-navigation', await evaluate(client, `document.querySelector('textarea').value === 'fix: conserver mon brouillon'`))
@@ -2190,23 +2190,34 @@ try {
   await waitFor(client, `document.querySelector('[role="alertdialog"]') === null`, 'bulk discard closed')
   await waitFor(client, `document.querySelector('[aria-label="Fichiers sélectionnés"]') === null`, 'discard selection cleared')
 
+  await fill('textarea[aria-label="Description (facultative)"]', 'Corps du commit conservé.')
   const commitCallsBeforeShortcut = await evaluate(client, '(window.__amendCalls ?? []).length')
   await evaluate(client, `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('textarea[aria-label="Description (facultative)"]')
     editor.focus()
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
   })()`)
   await waitFor(client, `(window.__amendCalls ?? []).length > ${commitCallsBeforeShortcut}`, 'keyboard commit call')
   const shortcutCommit = await evaluate(client, `window.__amendCalls.at(-1)`)
-  assertUI('commit-keyboard-shortcut', shortcutCommit.amend === false && shortcutCommit.message.includes('fix: conserver mon brouillon'))
-  await waitFor(client, `Boolean(document.querySelector('[class*="successActions"]'))`, 'commit success actions')
+  assertUI('commit-keyboard-shortcut', shortcutCommit.amend === false && shortcutCommit.message === 'fix: conserver mon brouillon\n\nCorps du commit conservé.')
+  await waitFor(client, `Boolean(document.querySelector('[data-toasts] [data-channel="undo-offer"]'))`, 'commit success toast')
+  assertUI('commit-keeps-file-panel', await evaluate(client, `document.querySelector('input[aria-label="Résumé du commit"]') !== null`))
   assertUI('commit-success-actions', await evaluate(client, `(() => {
-    const actions = document.querySelector('[class*="successActions"]')
-    return [...actions.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Copier le SHA')
-      && [...actions.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Annuler le commit')
+    const toast = document.querySelector('[data-toasts] [data-channel="undo-offer"]')
+    if (!toast) return false
+    const labels = [...toast.querySelectorAll('button')].map((button) => button.textContent.trim())
+    return toast.textContent.includes('créé')
+      && labels.includes('Copier le SHA')
+      && labels.includes('Annuler le commit')
   })()`))
-  await evaluate(client, `([...document.querySelectorAll('[class*="successActions"] button')].find((button) => button.textContent.trim() === 'Annuler le commit')).click()`)
-  await waitFor(client, `document.querySelector('[class*="successActions"]') === null`, 'commit undo closes feedback')
+  assertUI('commit-success-not-in-composer', await evaluate(client, `(() => {
+    const panel = document.querySelector('aside[aria-label="Préparation du prochain commit"]')
+      ?? document.querySelector('input[aria-label="Résumé du commit"]')?.closest('aside')
+    if (!panel) return false
+    return ![...panel.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Copier le SHA')
+  })()`))
+  await evaluate(client, `([...document.querySelectorAll('[data-toasts] [data-channel="undo-offer"] button')].find((button) => button.textContent.trim() === 'Annuler le commit')).click()`)
+  await waitFor(client, `![...document.querySelectorAll('[data-toasts] [data-channel="undo-offer"] button')].some((button) => button.textContent.trim() === 'Annuler le commit')`, 'commit undo closes toast')
   await evaluate(client, `window.__amendCalls = []`)
   await evaluate(client, `document.querySelector('button[aria-label="Actions pour src/module-1.ts"]').click()`)
   await delay(80)

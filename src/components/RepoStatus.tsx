@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { save as saveNativeDialog } from '@tauri-apps/plugin-dialog'
 import {
   conflictMarkResolved,
@@ -22,11 +22,13 @@ import { errorCode, errorMessage } from '../ipc/client'
 import { t, useI18n } from '../i18n'
 import { buildFileTree, flattenFileTree, type FileTreeRow } from '../lib/fileTree'
 import { splitPath } from '../lib/paths'
+import { resizePair, useSectionLayout } from '../lib/sectionLayout'
 import type { Fingerprint, StatusEntry, StatusReport } from '../types/git'
 import { ActionMenu } from './ActionMenu'
 import { FileStatusIcon } from './FileStatusIcon'
 import { ToolbarIcon } from './ToolbarIcon'
 import { ConfirmBar } from './ConfirmBar'
+import { Resizer } from './Resizer'
 import { ContextMenu, ContextSubmenu } from './ContextMenu'
 import styles from './RepoStatus.module.css'
 
@@ -41,12 +43,39 @@ type Props = {
   onEditFile: (path: string) => void
   onShowHistory: (path: string) => void
   selectedPath?: string
+  /** When set with `selectedPath`, only that side of a partially staged file is highlighted. */
+  selectedStaged?: boolean
+  /** Rendered as the last collapsible, resizable section (the commit form). */
+  commitSection?: { title: string; content: ReactNode }
 }
 
 const MAX_ROWS = 500
+/** Smallest height of an open section while resizing, in px. */
+const SECTION_MIN = 72
+const SECTION_DEFAULT_WEIGHTS: Record<string, number> = { commit: 1.2 }
 
 function entrySelectionKey(staged: boolean, path: string): string {
   return `${staged ? 'index' : 'worktree'}:${path}`
+}
+
+/**
+ * The file that should stay selected after `path` leaves this list: the one
+ * below, or the one above if this was the last row.
+ */
+function neighbourInGroup(
+  rows: Array<{ kind: string; entry?: StatusEntry; staged?: boolean }>,
+  path: string,
+  staged: boolean,
+): { entry: StatusEntry; staged: boolean } | null {
+  const files: { entry: StatusEntry; staged: boolean }[] = []
+  for (const row of rows) {
+    if (row.kind !== 'file' || !row.entry || row.staged !== staged) continue
+    if (row.entry.kind === 'unmerged' || row.entry.kind === 'ignored') continue
+    files.push({ entry: row.entry, staged: row.staged })
+  }
+  const index = files.findIndex((row) => row.entry.path === path)
+  if (index < 0) return null
+  return files[index + 1] ?? files[index - 1] ?? null
 }
 
 /** Files the group header can select: the ones actually listed, not the overflow. */
@@ -198,6 +227,8 @@ export function RepoStatus({
   onEditFile,
   onShowHistory,
   selectedPath,
+  selectedStaged,
+  commitSection,
 }: Props) {
   const { t, plural } = useI18n()
   const [status, setStatus] = useState<StatusReport | null>(null)
@@ -305,6 +336,37 @@ export function RepoStatus({
     }
     return built
   }, [groups, fileView, collapsedDirs])
+
+  type PanelSection =
+    | { kind: 'group'; id: string; label: string; count: number; group: (typeof groups)[number] }
+    | { kind: 'commit'; id: string; label: string; count?: undefined; content: ReactNode }
+  const sections: PanelSection[] = [
+    ...(status
+      ? groups
+          .filter((group) => !(group.entries.length === 0 && (group.id === 'conflicts' || group.id === 'ignored' || status.entries.length === 0)))
+          .map((group): PanelSection => ({ kind: 'group', id: group.id, label: group.label, count: group.entries.length, group }))
+      : []),
+    ...(commitSection ? [{ kind: 'commit', id: 'commit', label: commitSection.title, content: commitSection.content } satisfies PanelSection] : []),
+  ]
+  const sectionLayout = useSectionLayout(SECTION_DEFAULT_WEIGHTS)
+  const sectionNodes = useRef(new Map<string, HTMLElement>())
+  const [sectionHeights, setSectionHeights] = useState<Record<string, number>>({})
+  const sectionIds = `${status ? 'ready' : 'loading'}:${sections.map((section) => section.id).join('|')}`
+  useEffect(() => {
+    const measure = () => {
+      const next: Record<string, number> = {}
+      for (const [id, node] of sectionNodes.current) next[id] = node.getBoundingClientRect().height
+      setSectionHeights((current) => {
+        const same = Object.keys(next).length === Object.keys(current).length &&
+          Object.entries(next).every(([id, height]) => current[id] === height)
+        return same ? current : next
+      })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    for (const node of sectionNodes.current.values()) observer.observe(node)
+    return () => observer.disconnect()
+  }, [sectionIds])
 
   const selectableEntries = useMemo(
     () => groups
@@ -422,6 +484,10 @@ export function RepoStatus({
     clear: () => undefined,
     hasSelection: () => false,
   })
+  /** Space / Enter on a file row: refreshed every render, read by the window listener. */
+  const stageKeyRef = useRef<(row: (typeof navRows)[number]) => boolean>(() => false)
+  /** Row to focus once the list has refreshed after a keyboard stage. */
+  const pendingFocusRef = useRef<{ from: string; to: string; until: number } | null>(null)
 
   const select = (entry: StatusEntry, staged: boolean) => {
     navCursorRef.current = `${staged ? 'index' : 'worktree'}:${entry.path}`
@@ -456,6 +522,20 @@ export function RepoStatus({
       select(row.entry, row.staged)
     }
   }
+
+  // After a keyboard stage, hand the focus to the neighbour picked beforehand.
+  useEffect(() => {
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    // Expired, or the file is still listed here (partially staged): leave the focus alone.
+    if (Date.now() > pending.until || navRows.some((item) => item.key === pending.from)) {
+      if (Date.now() > pending.until) pendingFocusRef.current = null
+      return
+    }
+    pendingFocusRef.current = null
+    const row = navRows.find((item) => item.key === pending.to)
+    if (row) focusNavRow(row)
+  }, [navRows])
 
   const navIndexOf = (target: EventTarget | null) => {
     const rows = navRowsRef.current
@@ -516,7 +596,8 @@ export function RepoStatus({
       if (event.altKey || command || event.defaultPrevented) {
         return
       }
-      if (typing) {
+      // Section splitters move with the arrow keys themselves.
+      if (typing || (event.target instanceof HTMLElement && event.target.getAttribute('role') === 'separator')) {
         return
       }
       const rows = navRowsRef.current
@@ -554,6 +635,15 @@ export function RepoStatus({
           if (event.shiftKey && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && row.kind === 'file') {
             selectionApi.current.selectRange(row.key)
           }
+        }
+        return
+      }
+      if ((event.key === ' ' || event.key === 'Enter') && !inFilter && !event.shiftKey && !event.repeat
+        && event.target instanceof HTMLElement && event.target.matches('[data-nav-focus]')) {
+        const row = rows[navIndexOf(event.target)]
+        if (row?.kind === 'file' && stageKeyRef.current(row)) {
+          event.preventDefault()
+          event.stopPropagation()
         }
         return
       }
@@ -597,24 +687,42 @@ export function RepoStatus({
   const entryPaths = (entry: StatusEntry): string[] =>
     entry.origPath ? [entry.origPath, entry.path] : [entry.path]
 
-  const stage = (entry: StatusEntry) => {
+  const followAfterMove = (
+    entry: StatusEntry,
+    fromStaged: boolean,
+    follow: { entry: StatusEntry; staged: boolean } | null,
+  ) => {
+    if (follow) {
+      select(follow.entry, follow.staged)
+      return
+    }
+    select(entry, !fromStaged)
+  }
+
+  const stage = async (entry: StatusEntry) => {
+    const follow = neighbourInGroup(navRowsRef.current, entry.path, false)
     markFlash(entryPaths(entry))
-    return run(null, () =>
+    const ok = await run(null, () =>
       indexStage(
         repoId,
         entryPaths(entry).map((path) => ({ path, hunks: [] })),
       ),
     )
+    if (ok) followAfterMove(entry, false, follow)
+    return ok
   }
 
-  const unstage = (entry: StatusEntry) => {
+  const unstage = async (entry: StatusEntry) => {
+    const follow = neighbourInGroup(navRowsRef.current, entry.path, true)
     markFlash(entryPaths(entry))
-    return run(null, () =>
+    const ok = await run(null, () =>
       indexUnstage(
         repoId,
         entryPaths(entry).map((path) => ({ path, hunks: [] })),
       ),
     )
+    if (ok) followAfterMove(entry, true, follow)
+    return ok
   }
 
   const requestDiscard = async (selected: StatusEntry[]) => {
@@ -832,7 +940,11 @@ export function RepoStatus({
     )
   }
   if (!status) {
-    return <div className={styles.loading}>{loading ? t('status.loading') : t('status.empty')}</div>
+    const placeholder = <div className={styles.loading}>{loading ? t('status.loading') : t('status.empty')}</div>
+    // The commit form stays reachable even when the status cannot be read.
+    return commitSection
+      ? <div className={styles.root}>{placeholder}<div className={styles.commitFallback}>{commitSection.content}</div></div>
+      : placeholder
   }
 
   const copyPath = async (entry: StatusEntry) => {
@@ -1045,6 +1157,32 @@ export function RepoStatus({
     clear: () => setSelectedKeys(new Set()),
     hasSelection: () => selectedKeys.size > 0,
   }
+  stageKeyRef.current = (row) => {
+    if (row.kind !== 'file' || busy || row.entry.kind === 'ignored' || row.entry.kind === 'unmerged') {
+      return false
+    }
+    // A selection that contains the focused row moves as a whole, like the
+    // context menu; otherwise only the focused file changes side.
+    if (selectedKeys.has(row.key)) {
+      if (selectedEntries.some((item) => !item.staged)) void bulkStage()
+      if (selectedEntries.some((item) => item.staged)) void bulkUnstage()
+      return true
+    }
+    // Keep the keyboard in the same list: the next file of the group takes the
+    // focus once the moved row has left it.
+    const rows = navRows
+    const index = rows.findIndex((item) => item.key === row.key)
+    const sameGroup = (item: (typeof navRows)[number] | undefined) =>
+      item?.kind === 'file' && item.staged === row.staged ? item : undefined
+    let neighbour: (typeof navRows)[number] | undefined
+    for (let next = index + 1; next < rows.length && !neighbour; next += 1) neighbour = sameGroup(rows[next])
+    for (let previous = index - 1; previous >= 0 && !neighbour; previous -= 1) neighbour = sameGroup(rows[previous])
+    pendingFocusRef.current = neighbour ? { from: row.key, to: neighbour.key, until: Date.now() + 3000 } : null
+    void (row.staged ? unstage(row.entry) : stage(row.entry)).then((ok) => {
+      if (!ok) pendingFocusRef.current = null
+    })
+    return true
+  }
   const modifierLabel = IS_MAC ? '⌘' : 'Ctrl'
   const bulkStage = async () => {
     const targets = selectedEntries.filter((item) => !item.staged)
@@ -1204,7 +1342,7 @@ export function RepoStatus({
         style={depth > 0 ? { paddingLeft: 10 + depth * 12 } : undefined}
         data-nav-key={selectionKey}
         tabIndex={entry.kind === 'ignored' ? -1 : undefined}
-        data-selected={entry.path === selectedPath} data-checked={selectedKeys.has(selectionKey)} data-flash={flashPaths.has(entry.path)}
+        data-selected={entry.path === selectedPath && staged === Boolean(selectedStaged)} data-checked={selectedKeys.has(selectionKey)} data-flash={flashPaths.has(entry.path)}
         data-menu={fileMenu?.kind === 'many'
           ? selectedKeys.has(selectionKey)
           : fileMenu?.kind === 'one' && fileMenu.entry.path === entry.path && fileMenu.staged === staged}
@@ -1255,7 +1393,7 @@ export function RepoStatus({
             selectionAnchor.current = selectionKey
             select(entry, staged)
           }}>
-          {fileView === 'tree' ? <span className={styles.filename}>{name}</span> : <><span className={styles.folder}>{directory}</span><span className={styles.filename}>{name}</span></>}
+          {fileView === 'tree' ? <span className={styles.filename}>{name}</span> : <><span className={styles.folder}><bdi>{directory}</bdi></span><span className={styles.filename}>{name}</span></>}
         </button>
         {entry.kind === 'unmerged' ? <button type="button" className={styles.stage} onClick={() => onNavigate('conflicts')}>{t('status.row.resolve')}</button> : entry.kind !== 'ignored' ? <button type="button" className={`${styles.stage} ${styles.rowTool}`} disabled={busy} title={staged ? t('status.row.unstageTitle') : t('status.row.stageTitle')} aria-label={staged ? t('status.row.unstageAria', { path: entry.path }) : t('status.row.stageAria', { path: entry.path })} onClick={() => void (staged ? unstage(entry) : stage(entry))}>{staged ? '−' : '+'}</button> : null}
         <ActionMenu label={t('status.row.actionsAria', { path: entry.path })} triggerClassName={styles.rowTool}>
@@ -1304,10 +1442,69 @@ export function RepoStatus({
       <div ref={fileListRef} className={styles.fileList}>
         {status.entries.length === 0 ? <div className={styles.clean}><span aria-hidden="true"><ToolbarIcon name="check" size={16} /></span><strong>{t('status.clean.title')}</strong><p>{t('status.clean.body')}</p></div> : null}
         {filter && entries.length === 0 ? <p className={styles.notice}>{t('status.filter.none', { filter })}</p> : null}
-        {groups.map((group) => {
-          if (group.entries.length === 0 && (group.id === 'conflicts' || group.id === 'ignored' || status.entries.length === 0)) {
-            return null
+        {sections.map((section, index) => {
+          const open = !sectionLayout.isCollapsed(section.id)
+          const previousOpen = open
+            ? sections.slice(0, index).reverse().find((candidate) => !sectionLayout.isCollapsed(candidate.id))
+            : undefined
+          const bodyId = `status-section-${section.id}`
+          const toggleLabel = open
+            ? t('status.section.collapse', { section: section.label })
+            : t('status.section.expand', { section: section.label })
+          const toggleButton = (
+            <button type="button" className={styles.sectionToggle} aria-expanded={open} aria-controls={bodyId}
+              aria-label={toggleLabel} title={toggleLabel} onClick={() => sectionLayout.toggle(section.id)}>
+              <ToolbarIcon name={open ? 'chevron' : 'chevronRight'} size={12} />
+            </button>
+          )
+          const title = (
+            <h2 onClick={() => sectionLayout.toggle(section.id)}>{section.label}{section.count !== undefined ? <span>{section.count}</span> : null}</h2>
+          )
+          const handle = previousOpen ? (
+            <Resizer
+              key={`resize:${section.id}`}
+              className={styles.sectionResizer}
+              orientation="horizontal"
+              side="bottom"
+              label={t('status.section.resize', { first: previousOpen.label, second: section.label })}
+              value={sectionHeights[previousOpen.id] ?? SECTION_MIN}
+              min={SECTION_MIN}
+              max={(sectionHeights[previousOpen.id] ?? 0) + (sectionHeights[section.id] ?? 0) - SECTION_MIN}
+              onChange={(next) => {
+                const [first, second] = resizePair(
+                  [sectionLayout.weightOf(previousOpen.id), sectionLayout.weightOf(section.id)],
+                  [sectionHeights[previousOpen.id] ?? 0, sectionHeights[section.id] ?? 0],
+                  next,
+                )
+                sectionLayout.setWeights({ [previousOpen.id]: first, [section.id]: second })
+              }}
+              onReset={() => sectionLayout.resetWeights([previousOpen.id, section.id])}
+            />
+          ) : null
+          const sectionProps = {
+            ref: (node: HTMLElement | null) => {
+              if (node) sectionNodes.current.set(section.id, node)
+              else sectionNodes.current.delete(section.id)
+            },
+            'data-section': section.id,
+            'data-collapsed': open ? undefined : 'true',
+            'aria-label': section.label,
+            style: open ? { flex: `${sectionLayout.weightOf(section.id)} 1 0px` } : undefined,
           }
+          if (section.kind === 'commit') {
+            return (
+              <Fragment key={section.id}>
+                {handle}
+                <section {...sectionProps} className={`${styles.fileGroup} ${styles.commitSection}`}>
+                  <header className={styles.groupHeading}>
+                    <div className={styles.groupTitle}>{toggleButton}{title}</div>
+                  </header>
+                  <div id={bodyId} className={styles.sectionBody} hidden={!open}>{section.content}</div>
+                </section>
+              </Fragment>
+            )
+          }
+          const group = section.group
           const selectable = group.id === 'worktree' || group.id === 'index'
           const keys = selectable ? groupSelectionKeys(group) : []
           const selectedCount = keys.filter((key) => selectedKeys.has(key)).length
@@ -1316,53 +1513,61 @@ export function RepoStatus({
           // Ignored paths are not in `trees`, so they keep the flat list.
           const rows = trees?.get(group.id)
           return (
-            <section key={group.id} className={styles.fileGroup} aria-label={group.label}>
-              <header className={styles.groupHeading}>
-                <div className={styles.groupTitle}>
+            <Fragment key={group.id}>
+              {handle}
+              <section {...sectionProps} className={styles.fileGroup}>
+                <header className={styles.groupHeading}>
+                  <div className={styles.groupTitle}>
+                    {toggleButton}
+                    {group.entries.length > 0 && selectable ? (
+                      <input
+                        type="checkbox"
+                        className={styles.groupSelect}
+                        checked={allSelected}
+                        ref={(node) => {
+                          if (node) {
+                            node.indeterminate = selectedCount > 0 && !allSelected
+                          }
+                        }}
+                        disabled={busy || keys.length === 0}
+                        aria-label={t('status.group.selectAll', { group: group.label })}
+                        title={t('status.group.selectAllHint')}
+                        onChange={() => toggleGroupSelection(group)}
+                      />
+                    ) : null}
+                    {title}
+                  </div>
                   {group.entries.length > 0 && selectable ? (
-                    <input
-                      type="checkbox"
-                      className={styles.groupSelect}
-                      checked={allSelected}
-                      ref={(node) => {
-                        if (node) {
-                          node.indeterminate = selectedCount > 0 && !allSelected
-                        }
-                      }}
-                      disabled={busy || keys.length === 0}
-                      aria-label={t('status.group.selectAll', { group: group.label })}
-                      title={t('status.group.selectAllHint')}
-                      onChange={() => toggleGroupSelection(group)}
-                    />
-                  ) : null}
-                  <h2>{group.label} <span>{group.entries.length}</span></h2>
-                </div>
-                {group.entries.length > 0 && selectable ? (
-                  <button type="button" disabled={busy} onClick={() => void stageGroup(group)}>
-                    {partial
-                      ? group.staged ? t('status.group.unstageSelection') : t('status.group.stageSelection')
-                      : group.staged ? t('status.group.unstageAllAction') : t('status.group.stageAllAction')}
-                  </button>
-                ) : null}
-              </header>
-              {group.entries.length === 0 ? <p className={styles.empty}>{group.staged ? t('status.group.emptyStaged') : t('status.group.emptyUnstaged')}</p> : null}
-              {rows
-                ? rows.map((row) => row.kind === 'dir'
-                  ? <button key={`dir:${row.key}`} type="button" className={styles.dirRow}
-                      data-nav-key={`dir:${row.key}`}
-                      style={{ paddingLeft: 10 + row.depth * 12 }} aria-expanded={row.open}
-                      onClick={() => {
-                        navCursorRef.current = `dir:${row.key}`
-                        toggleDir(row.key)
-                      }} title={row.name}>
-                      <span className={styles.caret} aria-hidden="true"><ToolbarIcon name={row.open ? 'chevron' : 'chevronRight'} size={12} /></span>
-                      <span className={styles.dirName}>{row.name}</span>
-                      <span className={styles.dirCount}>{row.count}</span>
+                    <button type="button" disabled={busy} onClick={() => void stageGroup(group)}>
+                      {partial
+                        ? group.staged ? t('status.group.unstageSelection') : t('status.group.stageSelection')
+                        : group.staged ? t('status.group.unstageAllAction') : t('status.group.stageAllAction')}
                     </button>
-                  : fileRow(row.item, group.staged, selectable, row.depth))
-                : group.entries.slice(0, MAX_ROWS).map((entry) => fileRow(entry, group.staged, selectable, 0))}
-              {group.entries.length > MAX_ROWS ? <p className={styles.banner}>{t('status.more', { count: group.entries.length - MAX_ROWS })}</p> : null}
-            </section>
+                  ) : null}
+                </header>
+                {open ? (
+                  <div id={bodyId} className={styles.sectionBody}>
+                    {group.entries.length === 0 ? <p className={styles.empty}>{group.staged ? t('status.group.emptyStaged') : t('status.group.emptyUnstaged')}</p> : null}
+                    {rows
+                      ? rows.map((row) => row.kind === 'dir'
+                        ? <button key={`dir:${row.key}`} type="button" className={styles.dirRow}
+                            data-nav-key={`dir:${row.key}`}
+                            style={{ paddingLeft: 10 + row.depth * 12 }} aria-expanded={row.open}
+                            onClick={() => {
+                              navCursorRef.current = `dir:${row.key}`
+                              toggleDir(row.key)
+                            }} title={row.name}>
+                            <span className={styles.caret} aria-hidden="true"><ToolbarIcon name={row.open ? 'chevron' : 'chevronRight'} size={12} /></span>
+                            <span className={styles.dirName}>{row.name}</span>
+                            <span className={styles.dirCount}>{row.count}</span>
+                          </button>
+                        : fileRow(row.item, group.staged, selectable, row.depth))
+                      : group.entries.slice(0, MAX_ROWS).map((entry) => fileRow(entry, group.staged, selectable, 0))}
+                    {group.entries.length > MAX_ROWS ? <p className={styles.banner}>{t('status.more', { count: group.entries.length - MAX_ROWS })}</p> : null}
+                  </div>
+                ) : null}
+              </section>
+            </Fragment>
           )
         })}
       </div>

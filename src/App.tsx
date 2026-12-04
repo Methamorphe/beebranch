@@ -48,10 +48,9 @@ import {
   repoOpen,
   repoRefresh,
   redoApply,
+  stashCreate,
   stashList,
-  syncFetch,
   syncFetchAll,
-  syncPull,
   syncPush,
   undoApply,
   undoStatus,
@@ -59,8 +58,12 @@ import {
   updateInstall,
   workspaceAddRepo,
   workspaceList,
+  workspaceRemoveRepo,
 } from './ipc/commands'
 import { useRepoEvents } from './hooks/useRepoEvents'
+import { usePullStrategy } from './lib/pullStrategy'
+import { preparePull } from './lib/reviewedPull'
+import { pullNotice } from './lib/syncNotice'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useZoom } from './hooks/useZoom'
 import {
@@ -131,6 +134,7 @@ function applyDensity(density: Density) {
 }
 
 export default function App() {
+  const pullStrategy = usePullStrategy()
   const [repos, setRepos] = useState<RepoView[]>([])
   usePipelineFailureNotifications(repos)
   const reposRef = useRef(repos)
@@ -171,6 +175,7 @@ export default function App() {
   const [worktreeRequest, setWorktreeRequest] = useState(0)
   const [branchRequest, setBranchRequest] = useState(0)
   const [findRequest, setFindRequest] = useState(0)
+  const [headRequest, setHeadRequest] = useState(0)
   const [historyRequest, setHistoryRequest] = useState<Parameters<typeof Workbench>[0]['historyRequest']>(null)
   /** Bumped when a repository tab must show the history, not a leftover tool. */
   const [graphFocus, setGraphFocus] = useState(0)
@@ -240,6 +245,9 @@ export default function App() {
       // The offer replaces the generic "done" notice of the action itself.
       toasts.dismiss('workbench-notice')
       toasts.dismiss('repobar-notice')
+      // The composer / amend dialog already announce SHA, copy and undo. A later
+      // journal tick must not swap that card for the generic "done" line.
+      if (newest.kind === 'commit' || newest.kind === 'commit.amend') return
       toasts.show({
         channel: 'undo-offer',
         tone: 'success',
@@ -881,6 +889,52 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [favourites, openFavourite])
 
+  const dropUnavailableWorkspaceRepos = useCallback(
+    async (workspaceId: string, entries: Workspace['repos']) => {
+      if (entries.length === 0) return
+      setError(null)
+      try {
+        let updated: Workspace | null = null
+        for (const entry of entries) {
+          updated = await workspaceRemoveRepo(workspaceId, entry.path)
+        }
+        if (updated) {
+          const next = updated
+          const current = workspacesRef.current
+          replaceWorkspaces(
+            current.some((item) => item.id === next.id)
+              ? current.map((item) => (item.id === next.id ? next : item))
+              : current,
+          )
+        }
+        setNotice(t('shell.workspace.droppedUnavailable'))
+      } catch (cause) {
+        setError(presentError(cause))
+      }
+    },
+    [replaceWorkspaces, setError, setNotice],
+  )
+
+  const reportUnavailableWorkspaceRepos = useCallback(
+    (workspaceId: string, entries: Workspace['repos'], message: string, remediation: string) => {
+      if (entries.length === 0) return
+      setError({
+        message,
+        remediation,
+        detail: entries.map((entry) => entry.path).join('\n'),
+        code: 'workspace.unavailable',
+        retryable: false,
+        action: {
+          label: t('shell.workspace.dropUnavailable'),
+          run: () => {
+            void dropUnavailableWorkspaceRepos(workspaceId, entries)
+          },
+        },
+      })
+    },
+    [dropUnavailableWorkspaceRepos, setError],
+  )
+
   /**
    * Replace the open tabs with the repositories of a workspace, in the order
    * the workspace stores them. A repository that already has a tab keeps it;
@@ -924,7 +978,7 @@ export default function App() {
             toOpen.push(entry)
           }
         }
-        const failures: string[] = []
+        const failures: Workspace['repos'] = []
         const opened = await Promise.all(
           toOpen.map(async (entry) => {
             try {
@@ -933,18 +987,26 @@ export default function App() {
                 view: await repoOpen(entry.path),
               }
             } catch {
-              failures.push(entry.name ?? entry.path)
+              failures.push(entry)
               return null
             }
           }),
         )
+        const unavailableList = failures
+          .map((entry) => entry.name ?? entry.path)
+          .join(', ')
         // Never tear down a working tab set to land on an empty, broken one.
         if (
           wanted.size > 0 &&
           reusable.size === 0 &&
           opened.every((entry) => entry === null)
         ) {
-          setError(t('shell.workspace.noneOpened', { name: target.name }))
+          reportUnavailableWorkspaceRepos(
+            target.id,
+            failures,
+            t('shell.workspace.noneOpened', { name: target.name }),
+            t('shell.workspace.unavailable', { list: unavailableList }),
+          )
           return
         }
         const byPath = new Map(reusable)
@@ -1014,7 +1076,12 @@ export default function App() {
           setNotice(plural('shell.workspace.kept.one', 'shell.workspace.kept.other', kept.length))
         }
         if (failures.length > 0) {
-          setError(t('shell.workspace.unavailable', { list: failures.join(', ') }))
+          reportUnavailableWorkspaceRepos(
+            target.id,
+            failures,
+            t('shell.workspace.unavailable', { list: unavailableList }),
+            t('shell.workspace.unavailableHint'),
+          )
         }
       } catch (cause) {
         setError(presentError(cause))
@@ -1022,7 +1089,15 @@ export default function App() {
         setSwitching(false)
       }
     },
-    [repos, switching, rememberWorkspaceRepo, reloadRecent, upsert, view],
+    [
+      repos,
+      switching,
+      rememberWorkspaceRepo,
+      reloadRecent,
+      upsert,
+      view,
+      reportUnavailableWorkspaceRepos,
+    ],
   )
 
   /** Opens and clones stay out of every workspace until one is chosen again. */
@@ -1532,12 +1607,13 @@ export default function App() {
         id: 'action-fetch',
         label: t('shell.palette.fetch'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.fetch),
         available: Boolean(repoId),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.repo'),
         run: () => {
           if (repoId) {
-            void syncFetch(repoId, 'origin')
+            void syncFetchAll(repoId)
               .then(() => refresh())
               .catch((cause) => setError(presentError(cause)))
           }
@@ -1562,6 +1638,7 @@ export default function App() {
         id: 'action-pull',
         label: t('shell.palette.pull'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.pull),
         available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
@@ -1571,18 +1648,16 @@ export default function App() {
           }
           const [remote, ...rest] = repo.state.head.upstream.split('/')
           const branch = rest.join('/')
-          void (
-            confirmOperation.current?.({
-              title: t('workbench.operationPreview.title.pull', { branch, remote }),
-              confirmLabel: t('workbench.operationPreview.action.pull'),
-              operation: { kind: 'pull', remote, branch },
-            }) ?? Promise.resolve(false)
-          )
-            .then((confirmed) =>
-              confirmed
-                ? syncPull({ repoId, remote, branch }).then(() => refresh())
-                : undefined,
-            )
+          const confirm = confirmOperation.current
+          if (!confirm) return
+          void preparePull({ repoId, remote, branch, strategy: pullStrategy }, confirm)
+            .then(async (execute) => {
+              if (!execute) return
+              const result = await execute()
+              if (!result) return
+              setNotice(pullNotice(result.data))
+              await refresh()
+            })
             .catch((cause) => setError(presentError(cause)))
         },
       },
@@ -1590,6 +1665,7 @@ export default function App() {
         id: 'action-push',
         label: t('shell.palette.push'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.push),
         available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
@@ -1621,6 +1697,37 @@ export default function App() {
             }
             setError(presentError(cause))
           })
+        },
+      },
+      {
+        id: 'action-go-to-head',
+        label: t('shell.palette.goToHead'),
+        group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.goToHead),
+        available: Boolean(repoId && repo?.state.head && repo.state.head.kind !== 'unborn'),
+        contextual: graphContext,
+        unavailableReason: t('shell.palette.unavailable.repo'),
+        run: () => {
+          if (!repoId || navigationGuard.current?.() === false) return
+          setLauncherOpen(false)
+          setView('graph')
+          setHeadRequest((value) => value + 1)
+        },
+      },
+      {
+        id: 'action-stash',
+        label: t('shell.palette.stash'),
+        group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.stash),
+        available: Boolean(repoId && !repo?.state.operation),
+        contextual: graphContext,
+        unavailableReason: t('shell.palette.unavailable.repo'),
+        run: () => {
+          if (repoId) {
+            void stashCreate({ repoId, includeUntracked: true })
+              .then(() => refresh())
+              .catch((cause) => setError(presentError(cause)))
+          }
         },
       },
       {
@@ -1720,9 +1827,14 @@ export default function App() {
       },
     })
     return items
-  }, [navigate, openHistoryAction, openFindInGraph, newBranch, repoId, repo, refresh, requestClose, theme, openRepositoryDialog, openInitDialog, openLauncher, undoState, performUndo, workspaces, activeWorkspaceId, switching, switchWorkspace, clearWorkspace, shortcuts, locale, view, favourites, openFavourite, rememberFavourite])
+  }, [navigate, openHistoryAction, openFindInGraph, newBranch, repoId, repo, refresh, requestClose, theme, openRepositoryDialog, openInitDialog, openLauncher, undoState, performUndo, workspaces, activeWorkspaceId, switching, switchWorkspace, clearWorkspace, shortcuts, locale, view, favourites, openFavourite, rememberFavourite, setNotice, pullStrategy])
 
   useZoom()
+
+  const runCommand = (id: string) => {
+    const command = commands.find((item) => item.id === id)
+    if (command && command.available !== false) command.run()
+  }
 
   useShortcuts({
     palette: () => setPaletteOpen(true),
@@ -1743,6 +1855,12 @@ export default function App() {
     workspaces: () => setWorkspaceMenuOpen(true),
     undo: () => void performUndo('undo'),
     redo: () => void performUndo('redo'),
+    // Same paths as the palette, so availability and confirmations match.
+    fetch: () => runCommand('action-fetch'),
+    pull: () => runCommand('action-pull'),
+    push: () => runCommand('action-push'),
+    stash: () => runCommand('action-stash'),
+    goToHead: () => runCommand('action-go-to-head'),
     close: () => {
       setPaletteOpen(false)
     },
@@ -1932,13 +2050,13 @@ export default function App() {
                 worktreeRequest={worktreeRequest}
                 branchRequest={branchRequest}
                 findRequest={findRequest}
+                headRequest={headRequest}
                 historyRequest={historyRequest}
                 graphFocus={graphFocus}
                 diffRequest={diffRequest}
                 onOpenDiff={openDiff}
                 onOpenRepo={(path) => void openRepo(path)}
                 onMutated={() => void refresh()}
-                undoTop={undoState?.undo ?? null}
                 onUndo={(expectedId) => performUndo('undo', expectedId)}
                 onNavigate={navigate}
                 onRegisterNavigationGuard={registerNavigationGuard}

@@ -151,7 +151,7 @@ fn ten_repositories_report_per_repository_results_and_cleanup_sessions() {
 }
 
 #[test]
-fn pull_is_isolated_and_requires_explicit_confirmation() {
+fn workspace_pull_restores_dirty_files_and_closes_temporary_sessions() {
     let root = tempfile::tempdir().expect("root");
     let runner = GitRunner::detect().expect("git");
     let clean = repo(root.path(), "clean", true);
@@ -232,12 +232,11 @@ fn pull_is_isolated_and_requires_explicit_confirmation() {
         .iter()
         .find(|result| result.name.as_deref() == Some("dirty"))
         .expect("dirty");
-    assert!(!dirty_result.ok);
-    assert!(dirty_result
-        .error_code
-        .as_deref()
-        .unwrap_or_default()
-        .contains("git.dirty"));
+    assert!(dirty_result.ok, "{}", dirty_result.message);
+    let runner = GitRunner::detect().expect("git");
+    assert!(beebranch_git::stash::list(&runner, &dirty)
+        .unwrap()
+        .is_empty());
     assert_eq!(
         std::fs::read_to_string(clean.join("a.txt")).expect("read"),
         "two\n"

@@ -540,7 +540,7 @@ export type BranchComparison = {
   behind: number
 }
 
-export type PullStrategy = 'auto' | 'ffOnly' | 'rebase' | 'merge'
+export type PullStrategy = 'auto' | 'ffOrMerge' | 'ffOnly' | 'rebase' | 'merge'
 
 export type SyncKind = 'fetch' | 'pull' | 'push'
 
@@ -552,6 +552,7 @@ export type SyncOutcome = {
   headBefore?: string | null
   headAfter?: string | null
   behindUpstream?: number | null
+  localChangesRestored?: boolean
 }
 
 export type RemoteFetchOutcome = {
@@ -1092,6 +1093,8 @@ export type OperationPreview = {
   conflictedFiles: string[]
   stashesLocalChanges: boolean
   upstreamMissing: boolean
+  pullFastForward?: boolean
+  pullHeads?: { local: string; localBranch?: string | null; remote: string } | null
   blockedReason?: string | null
 }
 

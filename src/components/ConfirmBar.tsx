@@ -36,7 +36,7 @@ export function ConfirmBar({
   irreversible = false,
   confirmTwice = irreversible,
   confirmLabel,
-  tone = 'danger',
+  tone = irreversible || confirmTwice ? 'danger' : 'primary',
   busy = false,
   confirmDisabled = false,
   children,
@@ -56,7 +56,7 @@ export function ConfirmBar({
 
   const label = confirmLabel ?? t('shell.confirm.defaultLabel')
   const cancel = (
-    <Button type="button" size="sm" onClick={onCancel} disabled={busy} data-autofocus={warning || undefined}>
+    <Button type="button" size="sm" onClick={onCancel} disabled={busy} data-autofocus={warning || tone === 'danger' || undefined}>
       {t('common.cancel')}
     </Button>
   )

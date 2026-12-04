@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { RepoView, StashEntry, UndoEntry } from '../types/git'
 import { errorMessage, presentError } from '../ipc/client'
-import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetch, syncPull, syncPush } from '../ipc/commands'
+import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetchAll, syncPush } from '../ipc/commands'
 import { checkoutStashMessage } from '../lib/checkoutStash'
+import { PULL_STRATEGIES, savePullStrategy, usePullStrategy } from '../lib/pullStrategy'
+import { preparePull } from '../lib/reviewedPull'
 import { pullNotice } from '../lib/syncNotice'
 import { undoButtonLabel } from '../lib/undoLabel'
 import { isPushRejection, type PushRejection } from '../lib/pushRejection'
@@ -46,6 +48,8 @@ function branchLabel(repo: RepoView | null, t: I18n['t']) {
 
 export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh, onNavigate, onNewBranch, onError, onPushRejected, undo, redo, onUndo, onRedo, onDockTerminal, terminalDocked }: Props) {
   const { t } = useI18n()
+  const pullStrategy = usePullStrategy()
+  const pullStrategyLabel = t(PULL_STRATEGIES.find(({ value }) => value === pullStrategy)!.labelKey)
   const confirmOperation = useOperationConfirm()
   const confirmPush = usePushConfirm()
   const confirmCheckout = useCheckoutConfirm()
@@ -180,18 +184,13 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       })
       return
     }
-    void confirmOperation({
-      title: t('workbench.operationPreview.title.pull', { branch: remoteBranch, remote }),
-      confirmLabel: t('workbench.operationPreview.action.pull'),
-      operation: { kind: 'pull', remote, branch: remoteBranch },
-    }).then((confirmed) => {
-      if (!confirmed) return
-      void run(
-        'Pull',
-        () => syncPull({ repoId, remote, branch: remoteBranch }),
-        (result) => pullNotice(result.data),
-      )
-    })
+    setPending('Pull')
+    void preparePull({ repoId, remote, branch: remoteBranch, strategy: pullStrategy }, confirmOperation)
+      .then((execute) => {
+        if (execute) return run('Pull', execute, (result) => result ? pullNotice(result.data) : null)
+      })
+      .catch((cause) => onError(presentError(cause)))
+      .finally(() => setPending(null))
   }
   return <div className={styles.root} role="region" aria-label={t('shell.repoBar.aria')} onFocusCapture={(event) => { if (event.target instanceof HTMLElement && !event.target.closest('[popover]')) event.target.scrollIntoView({ block:'nearest', inline:'nearest' }) }}>
     <div className={styles.identity}>
@@ -213,8 +212,32 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       </ActionMenu>
     </div>
     <div className={styles.gitActions} role="group" aria-label={t('shell.repoBar.gitActions')}>
-      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.fetchTitle')} onClick={() => repoId && void run('Fetch', () => syncFetch(repoId, remote))}><ToolbarIcon name="fetch" /><span>Fetch</span></button>
-      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
+      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.fetchTitle')} onClick={() => repoId && void run('Fetch', () => syncFetchAll(repoId), (result) => {
+        const failures = result.data.filter((entry) => entry.error).length
+        if (failures === 0) return t('ops.sync.fetchAllDone', { count: result.data.length })
+        return t('ops.sync.fetchAllPartial', { ok: result.data.length - failures, failed: failures })
+      })}><ToolbarIcon name="fetch" /><span>Fetch</span></button>
+      <div className={styles.pullSplit}>
+        <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
+        <ActionMenu
+          label={t('ops.sync.toolbarPullStrategy', { strategy: pullStrategyLabel })}
+          disabled={disabled}
+          triggerClassName={`${styles.action} ${styles.pullOptions}`}
+          menuClassName={styles.pullMenu}
+          triggerContent={<ToolbarIcon name="chevron" />}
+        >
+          {PULL_STRATEGIES.map(({ value, labelKey }) => (
+            <button key={value} type="button" aria-current={value === pullStrategy ? 'true' : undefined}
+              onClick={() => void savePullStrategy(value).catch((cause) => onError(presentError(cause)))}>
+              <span className={styles.pullChoice}>
+                <span>{t(labelKey)}</span>
+                <span className={styles.pullDetail}>{t(`ops.sync.strategyDetail.${value}`)}</span>
+              </span>
+              {value === pullStrategy ? <ToolbarIcon name="check" size={14} /> : null}
+            </button>
+          ))}
+        </ActionMenu>
+      </div>
       <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={upstream ? t('shell.repoBar.pushTitle') : t('shell.repoBar.publishTitle')} onClick={() => sync('push')}><ToolbarIcon name="push" /><span>Push</span></button>
       <button type="button" className={styles.action} disabled={!repoId || busy} onClick={onNewBranch} title={t('shell.repoBar.branchTitle')}><ToolbarIcon name="branch" /><span>{t('common.branch')}</span></button>
       <button type="button" className={styles.action} disabled={disabled || stashBlocked} onClick={() => repoId && void run('Stash', () => stashCreate({ repoId, includeUntracked: true }), () => t('commit.stash.createdNotice'))} title={t('shell.repoBar.stashTitle')}><ToolbarIcon name="stash" /><span>Stash</span></button>

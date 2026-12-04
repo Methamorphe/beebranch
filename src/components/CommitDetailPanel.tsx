@@ -28,6 +28,7 @@ type Props = {
   /** Path currently shown in the diff viewer, when the commit diff is open. */
   activePath?: string
   onShowDiff: (sha: string, path?: string) => void
+  onRestoreStashFile?: (sha: string, path: string) => void
   onClose: () => void
 }
 
@@ -49,7 +50,7 @@ function PathLabel({ path }: { path: string }) {
   )
 }
 
-export function CommitDetailPanel({ detail, loading, error, activePath, onShowDiff, onClose }: Props) {
+export function CommitDetailPanel({ detail, loading, error, activePath, onShowDiff, onRestoreStashFile, onClose }: Props) {
   const { t, plural, locale } = useI18n()
   const graphDate = useGraphDateFormat()
   const filesRef = useRef<HTMLDivElement>(null)
@@ -169,6 +170,14 @@ export function CommitDetailPanel({ detail, loading, error, activePath, onShowDi
             )}
           </span>
         </button>
+        {detail.stash && onRestoreStashFile ? (
+          <button type="button" className={styles.stashRestore}
+            title={t('workbench.stashFile.restore', { path: file.path })}
+            aria-label={t('workbench.stashFile.restore', { path: file.path })}
+            onClick={() => onRestoreStashFile(commit.sha, file.path)}>
+            <ToolbarIcon name="undo" size={14} />
+          </button>
+        ) : null}
       </div>
     )
   }

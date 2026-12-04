@@ -22,3 +22,64 @@
 
 .contextName { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .value { width:100%; }
+
+.pullSplit {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.pullSplit .action {
+  height: 28px;
+  min-height: 28px;
+}
+
+.pullSplit > .pullOptions {
+  padding: 0 4px;
+  border-left: 1px solid var(--border);
+  border-radius: 0 5px 5px 0;
+}
+
+.pullOptions > svg {
+  width: 13px;
+  height: 13px;
+}
+
+.pullMenu {
+  width: 316px;
+}
+
+.pullMenu button,
+.pullMenu button:has(> svg) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  align-items: start;
+  gap: 8px;
+  padding: 7px 9px;
+}
+
+.pullMenu button[aria-current='true'] {
+  background: var(--surface-raised);
+}
+
+.pullMenu button[aria-current='true'] > svg {
+  color: var(--accent-text);
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+}
+
+.pullChoice {
+  display: grid;
+  gap: 3px;
+  font-weight: 600;
+}
+
+.pullDetail {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 400;
+}

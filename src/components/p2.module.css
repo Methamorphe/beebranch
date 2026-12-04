@@ -769,6 +769,29 @@
   font-variant-numeric: tabular-nums;
 }
 
+.activityEntry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activityEntry .entryTitle {
+  flex: 1 1 auto;
+}
+
+.duration {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.duration[data-slow] {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* Dense list rows: full-bleed, one separator per row, tinted selection
    with the same left accent bar as the history table. */
 .rows {
@@ -1255,6 +1278,8 @@
 }
 
 .actionRowControls select {
+  min-width: 0;
+  max-width: 100%;
   min-height: 28px;
   padding: 2px 6px;
   font-size: 11.5px;
@@ -1406,6 +1431,8 @@
      shrink to zero, the last one never goes below its min-content. */
   .entry { grid-template-columns:minmax(0,auto) minmax(min-content,1fr); gap:6px; padding:8px; }
   .entry > * { min-width:0; max-width:100%; }
+  .activityEntry { flex-wrap:wrap; }
+  .activityEntry .duration { margin-left:auto; }
   .entryActions { grid-column:2; min-width:0; justify-content:flex-start; }
   .entryMeta { flex-wrap:wrap; gap:4px; white-space:normal; }
   .entryMeta > span, .entryStack .linkButton { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }
@@ -1731,6 +1758,43 @@
   padding: 8px 12px;
   color: var(--text);
   font: 12.5px/1.55 var(--mono);
+  resize: none;
+}
+
+.lineEditor {
+  display: flex;
+  flex: 1;
+  min-height: 90px;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.lineGutter {
+  flex: none;
+  margin: 0;
+  padding: 8px 8px 8px 12px;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  color: var(--path-directory);
+  font: 12.5px/1.55 var(--mono);
+  text-align: right;
+  user-select: none;
+}
+
+/* Same specificity as `.conflictsScreen .resolve textarea`, declared later, so
+   the area and the gutter always share one font and line height. */
+.lineEditor textarea.lineArea {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12.5px/1.55 var(--mono);
+  white-space: pre;
+  overflow: auto;
   resize: none;
 }
 

@@ -62,7 +62,7 @@ export function PushRejectedBar({ rejection, onClose, onDone }: Props) {
         }
       }
       try {
-        const result = await branchCompare(repoId, `${remote}/${branch}`, branch)
+        const result = await branchCompare(repoId, `${remote}/${branch}`, rejection.sourceBranch ?? branch)
         if (!cancelled) {
           setComparison(result)
         }
@@ -100,8 +100,8 @@ export function PushRejectedBar({ rejection, onClose, onDone }: Props) {
   }
 
   const pullThenPush = (strategy: PullStrategy) => async () => {
-    await syncPull({ repoId, remote, branch, strategy })
-    await syncPush({ repoId, remote, branch })
+    await syncPull({ repoId, remote, branch, strategy, expectedLocalBranch: rejection.sourceBranch })
+    await syncPush({ repoId, remote, branch, source: rejection.sourceBranch })
   }
 
   const recoveries: Recovery[] = []
@@ -175,6 +175,7 @@ export function PushRejectedBar({ rejection, onClose, onDone }: Props) {
                     repoId,
                     remote,
                     branch,
+                    source: rejection.sourceBranch,
                     force: true,
                     confirmation: { acknowledged: true },
                   }),
@@ -226,7 +227,7 @@ export function PushRejectedBar({ rejection, onClose, onDone }: Props) {
               size="sm"
               variant="primary"
               disabled={busy}
-              onClick={() => void run(() => syncPush({ repoId, remote, branch }))}
+              onClick={() => void run(() => syncPush({ repoId, remote, branch, source: rejection.sourceBranch }))}
             >
               {t('ops.sync.recovery.retry')}
             </Button>

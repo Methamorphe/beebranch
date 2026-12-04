@@ -90,6 +90,94 @@ pub fn merge(
 }
 
 /// Start a rebase. Requires a clean worktree.
+/// A squash merge leaves the branch tip unchanged and prepares the result
+/// in the index. Require a clean tracked tree to keep the result separable.
+pub fn squash_merge(
+    runner: &GitRunner,
+    worktree: &Path,
+    source: &str,
+) -> Result<HistoryOutcome, AppError> {
+    crate::log::validate_revision(source)?;
+    ensure_clean_history_worktree(runner, worktree)?;
+    let spec = CommandSpec::new(GitSubcommand::Merge, worktree)
+        .args(["--squash", "--no-edit"])
+        .arg(source)
+        .capture_limits(output_limits());
+    run_stateful(runner, worktree, spec)
+}
+
+fn ensure_clean_history_worktree(runner: &GitRunner, worktree: &Path) -> Result<(), AppError> {
+    ensure_idle(runner, worktree)?;
+    let status = read_status(runner, worktree, Some(0))?;
+    if status.counts.staged > 0 || status.counts.unstaged > 0 {
+        return Err(AppError::new(
+            "git.dirty_worktree",
+            ErrorCategory::GitState,
+            "Cette opération exige un index et des fichiers suivis sans modifications.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn rebase_range(
+    runner: &GitRunner,
+    worktree: &Path,
+    expected_base: &str,
+    destination: &str,
+    selected: &[String],
+) -> Result<HistoryOutcome, AppError> {
+    ensure_clean_history_worktree(runner, worktree)?;
+    if selected.is_empty() {
+        return Err(plan_error("rebase --onto", "aucun commit sélectionné"));
+    }
+    crate::log::validate_revision(destination)?;
+    let mut sha = read_status(runner, worktree, Some(0))?
+        .branch
+        .oid
+        .ok_or_else(|| plan_error("rebase --onto", "branche source sans commit"))?;
+    let mut remaining: std::collections::BTreeSet<&str> =
+        selected.iter().map(String::as_str).collect();
+    if remaining.len() != selected.len() {
+        return Err(plan_error(
+            "rebase --onto",
+            "la sélection contient un doublon",
+        ));
+    }
+    for _ in selected {
+        if !remaining.remove(sha.as_str()) {
+            return Err(plan_error(
+                "rebase --onto",
+                "la plage doit être contiguë depuis HEAD",
+            ));
+        }
+        let commit = crate::commit::read_commit(runner, worktree, &sha)?;
+        let [parent] = commit.summary.parents.as_slice() else {
+            return Err(plan_error(
+                "rebase --onto",
+                "la plage doit être linéaire et avoir une base",
+            ));
+        };
+        sha = parent.clone();
+    }
+    if sha != expected_base {
+        return Err(plan_error(
+            "rebase --onto",
+            "la base a changé depuis la sélection",
+        ));
+    }
+    let spec = CommandSpec::new(GitSubcommand::Rebase, worktree)
+        .arg("--no-autostash")
+        .arg("--no-rebase-merges")
+        .arg("--onto")
+        .arg(destination)
+        .arg(sha)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "rebase.updateRefs")
+        .env("GIT_CONFIG_VALUE_0", "false")
+        .capture_limits(output_limits());
+    run_stateful(runner, worktree, spec)
+}
+
 pub fn rebase(
     runner: &GitRunner,
     worktree: &Path,
@@ -444,11 +532,74 @@ pub fn rebase_interactive(
     }
     validate_plan(&candidates, plan)?;
 
+    run_interactive_plan(runner, worktree, upstream, plan, false)
+}
+
+/// Start a native interactive sequence onto the selected branch's existing
+/// tip. Git persists the todo and owns the conflict/continue/skip/abort flow.
+pub fn cherry_pick_interactive(
+    runner: &GitRunner,
+    worktree: &Path,
+    expected_head: &str,
+    selected: &[String],
+    plan: &[RebaseStep],
+) -> Result<HistoryOutcome, AppError> {
+    ensure_idle(runner, worktree)?;
+    let status = read_status(runner, worktree, Some(0))?;
+    if status.branch.head.is_none()
+        || status.branch.detached
+        || status.branch.oid.as_deref() != Some(expected_head)
+    {
+        return Err(plan_error(
+            "cherry-pick",
+            "la branche ou son SHA de départ a changé",
+        ));
+    }
+    if status.counts.staged > 0 || status.counts.unstaged > 0 {
+        return Err(AppError::new(
+            "git.dirty_worktree",
+            ErrorCategory::GitState,
+            "Des modifications locales empêchent le cherry-pick interactif.",
+        ));
+    }
+    validate_plan(selected, plan)?;
+    if plan.is_empty() || plan.iter().all(|step| step.action == RebaseAction::Drop) {
+        return Err(plan_error(
+            "cherry-pick",
+            "sélectionnez au moins un commit à appliquer",
+        ));
+    }
+    for sha in selected {
+        if ![40, 64].contains(&sha.len()) || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(plan_error(
+                "cherry-pick",
+                "la sélection doit contenir des SHA complets",
+            ));
+        }
+        let commit = crate::commit::read_commit(runner, worktree, sha)?;
+        if commit.summary.parents.len() > 1 {
+            return Err(plan_error(
+                "cherry-pick",
+                "un commit de fusion nécessite une sélection de parent",
+            ));
+        }
+    }
+    run_interactive_plan(runner, worktree, expected_head, plan, true)
+}
+
+fn run_interactive_plan(
+    runner: &GitRunner,
+    worktree: &Path,
+    upstream: &str,
+    plan: &[RebaseStep],
+    cherry_pick: bool,
+) -> Result<HistoryOutcome, AppError> {
     let directory = rebase_message_root(runner, worktree)?;
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).map_err(|error| {
         AppError::internal(format!("répertoire de messages de rebase : {error}"))
     })?;
+    let git = shell_quote(&runner.program().path().to_string_lossy());
     let mut todo = String::new();
     let mut acknowledged_pick = false;
     let mut group_base: Option<String> = None;
@@ -458,9 +609,6 @@ pub fn rebase_interactive(
         match step.action {
             RebaseAction::Drop => {
                 todo.push_str(&format!("drop {}\n", step.sha));
-                acknowledged_pick = true;
-                group_base = None;
-                group_messages.clear();
             }
             RebaseAction::Pick => {
                 todo.push_str(&format!("pick {}\n", step.sha));
@@ -482,7 +630,7 @@ pub fn rebase_interactive(
                 todo.push_str(&format!("pick {}\n", step.sha));
                 let file = write_message(&directory, index, &message)?;
                 todo.push_str(&format!(
-                    "exec git commit --amend -F {} --cleanup=strip\n",
+                    "exec {git} commit --amend -F {} --cleanup=strip\n",
                     shell_quote(&file)
                 ));
                 acknowledged_pick = true;
@@ -500,11 +648,12 @@ pub fn rebase_interactive(
                     return Err(plan_error("squash", "aucun commit précédent à fusionner"));
                 }
                 if group_base.is_none() {
-                    if let Some(previous) = plan[..index]
-                        .iter()
-                        .rev()
-                        .find(|step| step.action != RebaseAction::Drop)
-                    {
+                    if let Some(previous) = plan[..index].iter().rev().find(|step| {
+                        matches!(
+                            step.action,
+                            RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit
+                        )
+                    }) {
                         group_base = Some(
                             previous
                                 .message
@@ -533,7 +682,7 @@ pub fn rebase_interactive(
                 if !combined.is_empty() {
                     let file = write_message(&directory, index, &combined.join("\n\n"))?;
                     todo.push_str(&format!(
-                        "exec git commit --amend -F {} --cleanup=strip\n",
+                        "exec {git} commit --amend -F {} --cleanup=strip\n",
                         shell_quote(&file)
                     ));
                 }
@@ -554,10 +703,19 @@ pub fn rebase_interactive(
     let spec = CommandSpec::new(GitSubcommand::Rebase, worktree)
         .arg("-i")
         .arg("--no-autosquash")
+        .arg("--no-autostash")
         .arg(upstream)
         .env("GIT_SEQUENCE_EDITOR", editor)
         .env("GIT_EDITOR", "true")
         .capture_limits(output_limits());
+    let spec = if cherry_pick {
+        spec.arg("--no-rebase-merges")
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "rebase.updateRefs")
+            .env("GIT_CONFIG_VALUE_0", "false")
+    } else {
+        spec
+    };
     let outcome = run_stateful(runner, worktree, spec)?;
     // A paused rebase still references the message files from its todo; they
     // are only removed once Git has finished replaying the plan.

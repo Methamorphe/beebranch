@@ -1,0 +1,54 @@
+.executable {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+
+.editor {
+  display: grid;
+  flex-basis: 100%;
+  gap: 8px;
+  max-width: 480px;
+  min-width: 0;
+}
+
+.editor input {
+  width: 100%;
+  min-width: 0;
+}
+
+.sparse {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.sparseOptions[open] {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.sparseOptions summary {
+  width: fit-content;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sparseOptions .editor {
+  margin-top: 10px;
+}
+
+.sparseOptions textarea {
+  min-height: 64px;
+  resize: vertical;
+}
+
+.rules {
+  margin: 0;
+  max-height: 120px;
+  overflow: auto;
+  color: var(--muted);
+}
