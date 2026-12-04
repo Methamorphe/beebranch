@@ -1063,12 +1063,17 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       && !document.querySelector('[role="alertdialog"]')
   })()`)
   await check('pull-split-defaults-to-git-config', `(() => {
-    const arrow = document.querySelector('button[aria-label="Stratégie de pull · Config Git"]')
+    const arrow = document.querySelector('button[aria-label="Stratégie de pull · Suivre la configuration Git"]')
     return arrow?.previousElementSibling?.textContent.trim() === 'Pull' && arrow.textContent.trim() === ''
   })()`)
-  await click('button[aria-label="Stratégie de pull · Config Git"]')
-  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim() === 'rebase').click()`)
-  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · rebase"]') !== null`, 'rebase strategy preference')
+  await click('button[aria-label="Stratégie de pull · Suivre la configuration Git"]')
+  await check('pull-menu-explains-each-strategy', `(() => {
+    const choices = [...document.querySelectorAll('[popover]:popover-open button')]
+    return choices.length === 5 && choices.every((choice) => choice.querySelectorAll('span > span').length === 2)
+      && choices.find((choice) => choice.getAttribute('aria-current') === 'true')?.textContent.includes('Utilise les réglages de pull')
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim().startsWith('Rebaser les commits locaux')).click()`)
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]') !== null`, 'rebase strategy preference')
   await check('pull-strategy-selection-only-saves-app-preference', `window.__preferenceStore['git.pullStrategy'] === 'rebase'
     && window.__reviewedPullCalls.length === 3`)
   await evaluate(client, 'window.__reviewedPullDiverged = true')
@@ -1077,10 +1082,10 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('diverged-pull-awaits-confirmation', `window.__reviewedPullCalls.filter(([command]) => command === 'sync_pull').length === 1`)
   await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Pull').click()`)
   await waitFor(client, `window.__reviewedPullCalls.some(([command, request]) => command === 'sync_pull' && request.strategy === 'rebase')`, 'pull uses selected strategy')
-  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · rebase"]:not(:disabled)') !== null`, 'pull finished')
-  await click('button[aria-label="Stratégie de pull · rebase"]')
-  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim() === 'Config Git').click()`)
-  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Config Git"]') !== null`, 'reset pull strategy')
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]:not(:disabled)') !== null`, 'pull finished')
+  await click('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]')
+  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim().startsWith('Suivre la configuration Git')).click()`)
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Suivre la configuration Git"]') !== null`, 'reset pull strategy')
   await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__reviewedPullInvoke')
 
   // Clicking a repository tab while settings are open leaves them for the graph.

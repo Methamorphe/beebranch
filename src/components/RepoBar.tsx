@@ -223,12 +223,17 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
           label={t('ops.sync.toolbarPullStrategy', { strategy: pullStrategyLabel })}
           disabled={disabled}
           triggerClassName={`${styles.action} ${styles.pullOptions}`}
+          menuClassName={styles.pullMenu}
           triggerContent={<ToolbarIcon name="chevron" />}
         >
           {PULL_STRATEGIES.map(({ value, labelKey }) => (
             <button key={value} type="button" aria-current={value === pullStrategy ? 'true' : undefined}
               onClick={() => void savePullStrategy(value).catch((cause) => onError(presentError(cause)))}>
-              {value === pullStrategy ? '✓ ' : ''}{t(labelKey)}
+              <span className={styles.pullChoice}>
+                <span>{t(labelKey)}</span>
+                <span className={styles.pullDetail}>{t(`ops.sync.strategyDetail.${value}`)}</span>
+              </span>
+              {value === pullStrategy ? <ToolbarIcon name="check" size={14} /> : null}
             </button>
           ))}
         </ActionMenu>
