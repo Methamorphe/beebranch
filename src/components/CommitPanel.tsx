@@ -149,6 +149,16 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
   const editingAmend = amend && amendDraft?.sha === headSha ? amendDraft : null
   const message = amend ? editingAmend?.message ?? '' : draftMessage
 
+  const editDescription = () => {
+    const firstBreak = message.indexOf('\n')
+    if (firstBreak === -1) {
+      insertMessage(`${message}\n\n`)
+      return
+    }
+    const bodyStart = firstBreak + (message[firstBreak + 1] === '\n' ? 2 : 1)
+    insertMessage(message, bodyStart)
+  }
+
   useEffect(() => {
     if (!amend || !headSha) return
     let disposed = false
@@ -270,6 +280,10 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
             spellCheck
           />
           <div className={styles.messageTools}>
+            <button type="button" className={styles.helperMenu} disabled={busy || (amend && !editingAmend)}
+              onClick={editDescription}>
+              {t('commit.panel.descriptionAction')}
+            </button>
             <ActionMenu label={t('commit.panel.typeMenu')} triggerContent={<>{t('commit.panel.typeTrigger')}</>} triggerClassName={styles.helperMenu} menuClassName={styles.typeMenu} disabled={busy}>
               {COMMIT_TYPES.map((type) => (
                 <button key={type} type="button" onClick={() => {
@@ -412,31 +426,36 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
                 : plural('commit.panel.subjectOver.one', 'commit.panel.subjectOver.other', -remaining, { limit: SUBJECT_LIMIT })}
             </p>
           </div>
-          {onPublish && !amend ? (
-            <label className={styles.publish}>
-              <input type="checkbox" checked={pushAfter} disabled={busy}
-                onChange={(event) => setPushAfter(event.target.checked)} />
-              <span className={styles.publishText}>
-                <span>{t(pushDestination ? 'commit.panel.pushAfter' : 'commit.panel.publishAfter')}</span>
-                {pushDestination ? <span className={styles.publishTarget} title={pushDestination}>{pushDestination}</span> : null}
-              </span>
-            </label>
-          ) : null}
-          <button type="button" className={`${shared.primary} ${styles.submit}`}
-            disabled={!canSubmit}
-            aria-keyshortcuts="Meta+Enter Control+Enter"
-            title={t('commit.panel.submitTitle')}
-            onClick={() => void submit()}>
-            {busy
-              ? t('commit.panel.creating')
-              : amend
-                ? t('commit.panel.amendCommit')
-                : allowEmpty && !status?.counts.staged
-                  ? t('commit.panel.createEmpty')
-                  : status?.counts.staged
-                    ? plural('commit.panel.createWithFiles.one', 'commit.panel.createWithFiles.other', status.counts.staged)
-                    : t('commit.panel.needFiles')}
-          </button>
+          <div className={styles.submitRow}>
+            {onPublish && !amend ? (
+              <label className={styles.publish} title={pushDestination
+                ? `${t('commit.panel.pushAfter')} · ${pushDestination}`
+                : t('commit.panel.publishAfter')}>
+                <input type="checkbox" checked={pushAfter} disabled={busy}
+                  onChange={(event) => setPushAfter(event.target.checked)} />
+                <ToolbarIcon name="push" size={14} />
+                <span className={styles.publishText}>
+                  <span>{t(pushDestination ? 'commit.panel.pushAfter' : 'commit.panel.publishAfter')}</span>
+                  {pushDestination ? <span className={styles.publishTarget} title={pushDestination}>{pushDestination}</span> : null}
+                </span>
+              </label>
+            ) : null}
+            <button type="button" className={`${shared.primary} ${styles.submit}`}
+              disabled={!canSubmit}
+              aria-keyshortcuts="Meta+Enter Control+Enter"
+              title={t('commit.panel.submitTitle')}
+              onClick={() => void submit()}>
+              {busy
+                ? t('commit.panel.creating')
+                : amend
+                  ? t('commit.panel.amendCommit')
+                  : allowEmpty && !status?.counts.staged
+                    ? t('commit.panel.createEmpty')
+                    : status?.counts.staged
+                      ? plural('commit.panel.createWithFiles.one', 'commit.panel.createWithFiles.other', status.counts.staged)
+                      : t('commit.panel.needFiles')}
+            </button>
+          </div>
           <p className={styles.shortcutHint}><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>{t('commit.panel.enterKey')}</kbd> {t('commit.panel.toCommit')}</p>
           {hookLog.length > 0 && (busy || error) ? (
             <div className={styles.hookLog} role="status" aria-live="polite">

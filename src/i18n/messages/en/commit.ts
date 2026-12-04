@@ -13,6 +13,7 @@ const messages = {
   'commit.panel.retryPush': 'Retry push',
   'commit.panel.title': 'New commit',
   'commit.panel.placeholder': 'Commit summary\n\nDescription (optional)',
+  'commit.panel.descriptionAction': 'Description',
   'commit.panel.messageAria': 'Commit message',
   'commit.panel.subjectRemaining.one': '{count} character left',
   'commit.panel.subjectRemaining.other': '{count} characters left',

@@ -757,11 +757,11 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     return Boolean(prefix && editor && getComputedStyle(prefix).fontFamily === getComputedStyle(editor).fontFamily)
   })()`)
   await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
-  await check('commit-publish-is-an-opt-in-before-submit', `(() => {
+  await check('commit-publish-is-an-opt-in-beside-submit', `(() => {
     const publish = [...document.querySelectorAll('label')].find((label) => /^(Pousser après le commit|Publier la branche après le commit)/.test(label.textContent.trim()))
     const submit = document.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
     return Boolean(publish && submit && !publish.querySelector('input').checked
-      && (publish.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING))
+      && publish.parentElement === submit.parentElement)
   })()`)
   await click('button[aria-label="Options du commit"]')
   await check('commit-options-open-in-popover', `document.querySelectorAll('[popover]:popover-open input[type="checkbox"]').length === 4`)
@@ -772,6 +772,31 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('commit-type-prefixes-subject', `document.querySelector('textarea[aria-label="Message de commit"]').value === 'feat: ajouter le bouton HEAD'`)
   await pickCommitType('fix')
   await check('commit-type-replaces-prefix', `document.querySelector('textarea[aria-label="Message de commit"]').value === 'fix: ajouter le bouton HEAD'`)
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
+  })
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Description').click()`)
+  await waitFor(client, `document.activeElement?.matches('textarea[aria-label="Message de commit"]')`, 'narrow commit description focus')
+  await client.send('Input.insertText', { text: 'Explication sur petit écran.' })
+  await check('commit-description-editable-at-390', `(() => {
+    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const bounds = editor.getBoundingClientRect()
+    return editor.value === 'fix: ajouter le bouton HEAD\\n\\nExplication sur petit écran.'
+      && bounds.height >= 90 && bounds.left >= 0 && bounds.right <= innerWidth
+  })()`)
+  await check('commit-editor-and-action-visible-at-390', `(() => {
+    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const section = editor.closest('[data-section="commit"]')
+    const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
+    const visibleBottom = Math.min(innerHeight, section.getBoundingClientRect().bottom)
+    return editor.getBoundingClientRect().top >= section.getBoundingClientRect().top
+      && submit.getBoundingClientRect().bottom <= visibleBottom
+  })()`)
+  await evaluate(client, `document.querySelectorAll('[data-toasts] button[aria-label="Fermer"]').forEach((button) => button.click())`)
+  await screenshot('workspace-commit-narrow.png')
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
   await typeCommitDraft('')
   await screenshot('workspace-diff.png')
   await evaluate(client, `Array.from(document.querySelectorAll('button')).find((item) => item.textContent.trim() === 'Côte à côte')?.click()`)
