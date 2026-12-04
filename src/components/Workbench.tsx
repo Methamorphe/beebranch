@@ -3416,8 +3416,9 @@ export function Workbench({
                   ? action('pull', 'sync', t('workbench.refMenu.pullFastForwardOnly'), () => {
                       const entry = refMenu.entry
                       setRefMenu(null)
-                      const remote = pushTarget(entry).remote
-                      void preparePull({ repoId, remote, branch: entry.name, strategy: 'ffOnly' }, confirmOperation)
+                      const tracked = upstreamTarget(entry)
+                      const remote = tracked?.remote ?? pushTarget(entry).remote
+                      void preparePull({ repoId, remote, branch: tracked?.branch ?? entry.name, strategy: 'ffOnly' }, confirmOperation)
                         .then((execute) => {
                           if (execute) void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), execute)
                         })

@@ -1759,6 +1759,43 @@
   resize: none;
 }
 
+.lineEditor {
+  display: flex;
+  flex: 1;
+  min-height: 90px;
+  min-width: 0;
+  background: var(--bg);
+}
+
+.lineGutter {
+  flex: none;
+  margin: 0;
+  padding: 8px 8px 8px 12px;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  color: var(--path-directory);
+  font: 12.5px/1.55 var(--mono);
+  text-align: right;
+  user-select: none;
+}
+
+/* Same specificity as `.conflictsScreen .resolve textarea`, declared later, so
+   the area and the gutter always share one font and line height. */
+.lineEditor textarea.lineArea {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  padding: 8px 12px;
+  background: var(--bg);
+  color: var(--text);
+  font: 12.5px/1.55 var(--mono);
+  white-space: pre;
+  overflow: auto;
+  resize: none;
+}
+
 .outLine {
   display: grid;
   grid-template-columns: 52px minmax(0, 1fr);
