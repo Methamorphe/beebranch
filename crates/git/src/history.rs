@@ -609,9 +609,6 @@ fn run_interactive_plan(
         match step.action {
             RebaseAction::Drop => {
                 todo.push_str(&format!("drop {}\n", step.sha));
-                acknowledged_pick = true;
-                group_base = None;
-                group_messages.clear();
             }
             RebaseAction::Pick => {
                 todo.push_str(&format!("pick {}\n", step.sha));
@@ -651,11 +648,12 @@ fn run_interactive_plan(
                     return Err(plan_error("squash", "aucun commit précédent à fusionner"));
                 }
                 if group_base.is_none() {
-                    if let Some(previous) = plan[..index]
-                        .iter()
-                        .rev()
-                        .find(|step| step.action != RebaseAction::Drop)
-                    {
+                    if let Some(previous) = plan[..index].iter().rev().find(|step| {
+                        matches!(
+                            step.action,
+                            RebaseAction::Pick | RebaseAction::Reword | RebaseAction::Edit
+                        )
+                    }) {
                         group_base = Some(
                             previous
                                 .message

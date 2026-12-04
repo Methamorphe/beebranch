@@ -1285,6 +1285,33 @@ fn interactive_cherry_pick_reorders_rewords_and_drops_commits() {
     fixture.run(GitSubcommand::Switch, &["main"], &[]);
     let start = fixture.rev_parse(&["HEAD"]);
     let selected = vec![first.clone(), second.clone(), third.clone()];
+    let invalid = [
+        RebaseStep {
+            sha: first.clone(),
+            action: RebaseAction::Drop,
+            message: None,
+        },
+        RebaseStep {
+            sha: second.clone(),
+            action: RebaseAction::Squash,
+            message: None,
+        },
+        RebaseStep {
+            sha: third.clone(),
+            action: RebaseAction::Drop,
+            message: None,
+        },
+    ];
+    let error = history::cherry_pick_interactive(
+        fixture.runner(),
+        fixture.path(),
+        &start,
+        &selected,
+        &invalid,
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "rebase.plan_invalid");
+    assert_eq!(fixture.rev_parse(&["HEAD"]), start);
     let result = history::cherry_pick_interactive(
         fixture.runner(),
         fixture.path(),
