@@ -1,10 +1,13 @@
 //! Stash commands.
 
+use crate::error::{join_error, store_error};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use beebranch_core::{AppError, Confirmation, DestructiveAction};
-use beebranch_git::session::InvalidationArea;
+use beebranch_git::session::{InvalidationArea, RepoSession};
 use beebranch_git::stash::{self, StashEntry, StashOutcome};
 use beebranch_git::undo::{Fingerprint, ReversibleAction};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use tauri::State;
 
 use crate::commands::util::{
@@ -35,15 +38,117 @@ pub struct StashRefRequest {
     pub confirmation: Confirmation,
 }
 
+fn label_key(session: &RepoSession, sha: &str) -> String {
+    let dir = Sha256::digest(
+        session
+            .discovery()
+            .common_dir
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
+    format!("git.stash.label.{}.{sha}", URL_SAFE_NO_PAD.encode(dir))
+}
+
+pub(crate) fn label(
+    store: &beebranch_store::Store,
+    session: &RepoSession,
+    sha: &str,
+) -> Option<String> {
+    store
+        .preference(&label_key(session, sha))
+        .ok()
+        .flatten()
+        .filter(|name| !name.is_empty())
+}
+
+#[tauri::command]
+pub async fn stash_rename(
+    state: State<'_, AppState>,
+    repo_id: String,
+    sha: String,
+    name: String,
+) -> Result<(), AppError> {
+    let session = state.session(&repo_id)?;
+    let store = state.store.clone();
+    let sessions = state.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = name.trim();
+        if name.chars().count() > 160 || name.chars().any(char::is_control) {
+            return Err(AppError::invalid_input(
+                "Choisissez un nom de stash sur une ligne.",
+            ));
+        }
+        let entry = stash::find(session.runner(), session.worktree(), &sha)?
+            .ok_or_else(|| AppError::not_found("Le stash n’existe plus."))?;
+        store
+            .set_preference(&label_key(&session, &entry.sha), name)
+            .map_err(store_error)?;
+        for other in sessions.list() {
+            if other.discovery().common_dir == session.discovery().common_dir {
+                other.invalidate(vec![InvalidationArea::Refs]);
+            }
+        }
+        Ok(())
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn stash_file_preview(
+    state: State<'_, AppState>,
+    repo_id: String,
+    sha: String,
+    path: String,
+) -> Result<stash::StashFilePreview, AppError> {
+    let session = state.session(&repo_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        stash::file_preview(session.runner(), session.worktree(), &sha, &path)
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn stash_restore_file(
+    state: State<'_, AppState>,
+    repo_id: String,
+    sha: String,
+    path: String,
+    fingerprint: Option<String>,
+) -> Result<MutationResult<()>, AppError> {
+    let session = state.session(&repo_id)?;
+    run_mutation(state.store.clone(), session, move |runner, discovery| {
+        stash::restore_file(
+            runner,
+            discovery.worktree()?,
+            &sha,
+            &path,
+            fingerprint.as_deref(),
+        )?;
+        Ok(((), vec![InvalidationArea::Worktree]))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn stash_list(
     state: State<'_, AppState>,
     repo_id: String,
 ) -> Result<Vec<StashEntry>, AppError> {
     let session = state.session(&repo_id)?;
-    tauri::async_runtime::spawn_blocking(move || stash::list(session.runner(), session.worktree()))
-        .await
-        .map_err(crate::error::join_error)?
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut entries = stash::list(session.runner(), session.worktree())?;
+        for entry in &mut entries {
+            if let Some(name) = label(&store, &session, &entry.sha) {
+                entry.message = name;
+            }
+        }
+        Ok(entries)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 #[tauri::command]

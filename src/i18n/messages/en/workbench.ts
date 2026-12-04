@@ -276,6 +276,15 @@ const messages = {
   'workbench.deleteRemote.title': 'Delete {label}',
   'workbench.stashDrop.consequence':
     'The stash entry {selector} will be deleted. Commit {sha} stays recoverable through the Git reflog, with no undo in the app.',
+  'workbench.stashName.title': 'Rename stash',
+  'workbench.stashName.label': 'Stash name',
+  'workbench.stashName.hint': 'Leave empty to use the original Git label.',
+  'workbench.stashName.saved': 'Stash name saved.',
+  'workbench.stashFile.restore': 'Restore {path} from stash',
+  'workbench.stashFile.action': 'Restore file',
+  'workbench.stashFile.hint': 'Restore this version into the working tree and keep the stash.',
+  'workbench.stashFile.collision': 'The local file has changes. Save them before restoring this version.',
+  'workbench.stashFile.restored': '{path} restored from stash.',
   'workbench.stashDrop.title': 'Delete {selector}',
 
   'workbench.reset.mode.mixed': 'mixed',

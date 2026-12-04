@@ -627,6 +627,7 @@ const errors = {
   'remote.url_has_credentials': { message: 'L’URL du remote ne doit pas contenir de mot de passe.', remediation: 'Utilisez un credential helper ou une clé SSH ; aucun secret n’est stocké dans l’URL.' },
   'repo.closed': { message: 'La session de dépôt est fermée.', remediation: 'Rouvrez le dépôt depuis l’écran d’accueil.' },
   'search.content_failed': { message: 'La recherche de contenu a échoué.' },
+  'stash.file_collision': { message: 'Le fichier {path} contient des modifications locales.' },
   'stash.apply_failed': { message: 'Le stash n’a pas pu être appliqué.', remediation: 'Résolvez l’état du dépôt puis réessayez.' },
   'submodule.url_has_credentials': { message: 'L’URL du sous-module ne doit pas contenir de mot de passe.' },
   'tag.create_failed': { message: 'Le tag n’a pas pu être créé.', remediation: 'Vérifiez que le nom est valide et n’existe pas déjà ; le détail contient la sortie Git.' },

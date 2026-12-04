@@ -659,6 +659,20 @@ export function stashCreate(input: {
   return call<MutationResult<string>>('stash_create', { request: input })
 }
 
+export function stashRename(repoId: string, sha: string, name: string): Promise<void> {
+  return call<void>('stash_rename', { repoId, sha, name })
+}
+
+export function stashFilePreview(repoId: string, sha: string, path: string) {
+  return call<{ path: string; collision: boolean; fingerprint: string | null }>(
+    'stash_file_preview', { repoId, sha, path },
+  )
+}
+
+export function stashRestoreFile(repoId: string, sha: string, path: string, fingerprint: string | null) {
+  return call<MutationResult<null>>('stash_restore_file', { repoId, sha, path, fingerprint })
+}
+
 export function stashApply(
   repoId: string,
   selector: string,

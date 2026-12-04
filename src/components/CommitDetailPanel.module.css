@@ -324,6 +324,18 @@
   gap: 2px;
 }
 
+.stashRestore {
+  flex: none;
+  padding: 6px;
+  color: var(--muted);
+}
+
+.stashRestore:hover,
+.stashRestore:focus-visible {
+  color: var(--text);
+  background: var(--surface-raised);
+}
+
 .signature {
   align-self: flex-start;
   padding: 1px 6px;
