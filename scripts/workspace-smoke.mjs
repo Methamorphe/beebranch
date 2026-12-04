@@ -1077,11 +1077,16 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `(() => {
     window.__workflowInvoke = window.__TAURI_INTERNALS__.invoke
     window.__workflowCalls = []
-    const settings = { enabled: true, production: 'main', integration: 'develop' }
+    let settings = { enabled: false, production: 'main', integration: 'develop' }
     window.__TAURI_INTERNALS__.invoke = (command, args) => {
       if (command === 'git_executable') return Promise.resolve({ active: '/usr/bin/git', version: '2.51.0', fallback: false })
       if (command === 'sparse_view') return Promise.resolve({ enabled: true, rules: ['/*', '!/*/', '/src'] })
       if (command === 'sparse_preview') return Promise.resolve({ hiddenCount: 2, examples: ['docs/review.md'], collisions: ['docs/draft.md'] })
+      if (command === 'refs_get') return Promise.resolve(window.__workflowInvoke(command, args)).then((result) => {
+        const main = result.data.entries.find(({ fullName }) => fullName === 'refs/heads/main')
+        const develop = { ...main, fullName: 'refs/heads/develop', name: 'develop', isHead: false }
+        return { ...result, data: { ...result.data, entries: [...result.data.entries, develop] } }
+      })
       if (command === 'gitflow_view') return Promise.resolve({ settings })
       if (command === 'gitflow_preview') return Promise.resolve({
         source: args.source, sourceSha: '3'.repeat(40),
@@ -1089,6 +1094,10 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       })
       if (command === 'gitflow_run') {
         window.__workflowCalls.push(args.action)
+        if (args.action.kind === 'configure') {
+          const { enabled, production, integration } = args.action
+          settings = { enabled, production, integration }
+        }
         return Promise.resolve({ data: { settings } })
       }
       return window.__workflowInvoke(command, args)
@@ -1097,8 +1106,27 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   })()`)
   await click('#settings-tab-git')
   await waitFor(client, `document.body.innerText.includes('/usr/bin/git') && document.querySelector('[aria-label="Gitflow"]') !== null`, 'Git workflow settings')
+  await check('gitflow-disabled-hides-configuration', `!document.querySelector('[aria-label="Gitflow"] select')`)
+  await evaluate(client, `[...document.querySelectorAll('[aria-label="Gitflow"] button')].find((button) => button.textContent.trim() === 'Activer Gitflow').click()`)
+  await waitFor(client, `document.querySelector('[aria-label="Gitflow"] select') !== null`, 'Gitflow activation')
+  await check('gitflow-activates-conventional-branches-in-one-click', `window.__workflowCalls.some(({ kind, enabled, production, integration }) =>
+    kind === 'configure' && enabled && production === 'main' && integration === 'develop')`)
+  await evaluate(client, `window.__gitflowTop = document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top`)
   await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Prévisualiser les règles').click()`)
   await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('docs/draft.md')`, 'sparse collision preview')
+  await check('confirmation-does-not-shift-settings', `document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top === window.__gitflowTop`)
+  await delay(160)
+  await screenshot('workspace-confirmation-card.png')
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  await check('confirmation-card-fits-390', `(() => {
+    const { left, right, width } = document.querySelector('[role="alertdialog"]').getBoundingClientRect()
+    return left >= 8 && right <= innerWidth - 8 && width <= 440
+  })()`)
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
   await check('sparse-collision-disables-apply', `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Enregistrer').disabled`)
   await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
   await evaluate(client, `(() => {

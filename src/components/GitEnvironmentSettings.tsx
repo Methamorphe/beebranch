@@ -5,6 +5,7 @@ import { errorMessage } from '../ipc/client'
 import { gitExecutable, saveGitExecutable, sparsePreview, sparseUpdate, sparseView, type SparseUpdate } from '../ipc/commands'
 import { ConfirmBar } from './ConfirmBar'
 import p2 from './p2.module.css'
+import styles from './GitEnvironmentSettings.module.css'
 
 export function GitExecutableSettings() {
   const { t } = useI18n()
@@ -36,8 +37,9 @@ export function GitExecutableSettings() {
   }
 
   if (!info) return null
+  const configured = info.configured ?? ''
   return (
-    <div className={p2.setting}>
+    <div className={`${p2.setting} ${styles.executable}`}>
       <div>
         <strong>{t('ops.gitExecutable.title')}</strong>
         <p>{t('ops.gitExecutable.active', { path: info.active ?? '—', version: info.version ?? '—' })}</p>
@@ -45,22 +47,36 @@ export function GitExecutableSettings() {
         {saved ? <p role="status">{t('ops.gitExecutable.restart')}</p> : null}
         {error ? <p role="alert">{error}</p> : null}
       </div>
-      <div className={p2.settingControls}>
-        <input aria-label={t('ops.gitExecutable.path')} value={draft ?? info.configured ?? ''}
-          placeholder={t('ops.gitExecutable.system')} disabled={busy}
-          onChange={(event) => setDraft(event.target.value)} />
-        <button type="button" className={p2.secondary} disabled={busy} onClick={() => {
-          void openNativeDialog({ multiple: false, directory: false }).then((path) => {
-            if (typeof path === 'string') setDraft(path)
-          }).catch((cause) => setError(errorMessage(cause)))
-        }}>{t('shell.action.browse')}</button>
-        <button type="button" className={p2.secondary} disabled={busy || draft === null}
-          onClick={() => void persist(draft)}>{t('common.save')}</button>
-        {info.configured ? (
-          <button type="button" className={p2.ghost} disabled={busy}
-            onClick={() => void persist(null)}>{t('ops.gitExecutable.system')}</button>
-        ) : null}
-      </div>
+      {draft === null ? (
+        <button type="button" className={p2.secondary} onClick={() => setDraft(configured)}>
+          {t('common.edit')}
+        </button>
+      ) : (
+        <div className={styles.editor}>
+          <label className={p2.field}>
+            {t('ops.gitExecutable.path')}
+            <input value={draft} placeholder={t('ops.gitExecutable.system')} disabled={busy}
+              onChange={(event) => setDraft(event.target.value)} />
+          </label>
+          <div className={p2.row}>
+            <button type="button" className={p2.secondary} disabled={busy} onClick={() => {
+              void openNativeDialog({ multiple: false, directory: false }).then((path) => {
+                if (typeof path === 'string') setDraft(path)
+              }).catch((cause) => setError(errorMessage(cause)))
+            }}>{t('shell.action.browse')}</button>
+            <button type="button" className={p2.primary} disabled={busy || draft === configured}
+              onClick={() => void persist(draft)}>{t('common.save')}</button>
+            <button type="button" className={p2.ghost} disabled={busy} onClick={() => {
+              setDraft(null)
+              setError(null)
+            }}>{t('common.cancel')}</button>
+            {info.configured ? (
+              <button type="button" className={p2.ghost} disabled={busy}
+                onClick={() => void persist(null)}>{t('ops.gitExecutable.system')}</button>
+            ) : null}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

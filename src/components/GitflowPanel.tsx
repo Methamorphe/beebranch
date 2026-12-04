@@ -4,6 +4,7 @@ import { errorMessage } from '../ipc/client'
 import { gitflowPreview, gitflowRun, gitflowView, refsGet, type GitflowAction, type GitflowCategory, type GitflowPlan, type GitflowSettings } from '../ipc/commands'
 import { ConfirmBar } from './ConfirmBar'
 import p2 from './p2.module.css'
+import styles from './GitflowPanel.module.css'
 
 type Decision = { kind: 'finish'; plan: GitflowPlan } | { kind: 'closePlan' | 'deleteSource' }
 
@@ -51,6 +52,11 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
         setSource(created)
         setName('')
       }
+      if (action.kind === 'deleteSource' && result.data.job?.sourceDeleted) {
+        const deleted = result.data.job.plan.source
+        setBranches((previous) => previous.filter((branch) => branch !== deleted))
+        setSource((previous) => previous === deleted ? '' : previous)
+      }
       onMutated()
     } catch (cause) {
       setError(errorMessage(cause))
@@ -75,6 +81,16 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
 
   if (!view) return null
   const settings = draft ?? view.settings
+  const production = [view.settings.production, 'main', 'master'].find((name) => branches.includes(name)) ?? ''
+  const integration = [view.settings.integration, 'develop', 'dev']
+    .find((name) => name !== production && branches.includes(name)) ?? ''
+  const canSave = branches.includes(settings.production) && branches.includes(settings.integration)
+    && settings.production !== settings.integration
+  const activate = () => {
+    const next = { enabled: true, production, integration }
+    if (production && integration) void run({ kind: 'configure', ...next })
+    else setDraft(next)
+  }
   const job = view.job
   const active = Boolean(job && !job.done)
   const foreign = Boolean(job && !job.done && job.owner !== repoId)
@@ -85,34 +101,63 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
 
   return (
     <section className={p2.card} aria-label={t('ops.gitflow.title')}>
-      <h2 className={p2.cardTitle}>{t('ops.gitflow.title')}</h2>
-      <div className={p2.setting}>
-        <label>
-          <input type="checkbox" checked={settings.enabled} disabled={busy || active}
-            onChange={(event) => setDraft({ ...settings, enabled: event.target.checked })} />
-          {t('ops.gitflow.enable')}
-        </label>
-        <div className={p2.settingControls}>
-          <label>
-            {t('ops.gitflow.production')}
-            <input value={settings.production} disabled={busy || active}
-              onChange={(event) => setDraft({ ...settings, production: event.target.value })} />
-          </label>
-          <label>
-            {t('ops.gitflow.integration')}
-            <input value={settings.integration} disabled={busy || active}
-              onChange={(event) => setDraft({ ...settings, integration: event.target.value })} />
-          </label>
-          <button type="button" className={p2.secondary} disabled={busy || active || !draft}
-            onClick={() => void run({ kind: 'configure', ...settings })}>
-            {t('common.save')}
-          </button>
+      <div className={styles.header}>
+        <div>
+          <h2 className={p2.cardTitle}>{t('ops.gitflow.title')}</h2>
+          <p className={p2.notice}>
+            {view.settings.enabled ? t('ops.gitflow.activeBranches', { production: view.settings.production, integration: view.settings.integration })
+              : t('ops.gitflow.disabledHint')}
+          </p>
         </div>
+        {draft ? null : view.settings.enabled ? (
+          <button type="button" className={p2.secondary} disabled={busy || active}
+            onClick={() => setDraft(view.settings)}>{t('common.edit')}</button>
+        ) : (
+          <button type="button" className={p2.primary} disabled={busy || active || branches.length < 2}
+            onClick={activate}>{t('ops.gitflow.enable')}</button>
+        )}
       </div>
-      {view.settings.enabled && !active ? (
-        <div className={p2.setting}>
-          <div className={p2.settingControls}>
-            <label>
+      {!view.settings.enabled && branches.length < 2 ? (
+        <p className={p2.notice}>{t('ops.gitflow.needsBranches')}</p>
+      ) : null}
+      {draft ? (
+        <form className={styles.section} onSubmit={(event) => {
+          event.preventDefault()
+          if (!busy && canSave) void run({ kind: 'configure', ...draft })
+        }}>
+          <div className={styles.fields}>
+            {(['production', 'integration'] as const).map((field) => (
+              <label className={p2.field} key={field}>
+                {t(`ops.gitflow.${field}`)}
+                <select value={draft[field]} disabled={busy || active}
+                  onChange={(event) => setDraft({ ...draft, [field]: event.target.value })}>
+                  <option value="">—</option>
+                  {branches.map((branch) => (
+                    <option key={branch} value={branch}>{branch}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div className={p2.row}>
+            <button type="submit" className={p2.primary} disabled={busy || active || !canSave}>
+              {t(view.settings.enabled ? 'common.save' : 'ops.gitflow.enable')}
+            </button>
+            <button type="button" className={p2.secondary} disabled={busy}
+              onClick={() => setDraft(null)}>{t('common.cancel')}</button>
+            {view.settings.enabled ? (
+              <button type="button" className={p2.ghost} disabled={busy || active}
+                onClick={() => void run({ kind: 'configure', ...view.settings, enabled: false })}>
+                {t('ops.gitflow.disable')}
+              </button>
+            ) : null}
+          </div>
+        </form>
+      ) : null}
+      {view.settings.enabled && !active && !draft ? (
+        <div className={styles.workflows}>
+          <div className={styles.workflow}>
+            <label className={p2.field}>
               {t('ops.gitflow.kind')}
               <select value={category} disabled={busy} onChange={(event) => setCategory(event.target.value as GitflowCategory)}>
                 <option value="feature">Feature</option>
@@ -120,15 +165,15 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
                 <option value="hotfix">Hotfix</option>
               </select>
             </label>
-            <label>
+            <label className={p2.field}>
               {t('ops.gitflow.name')}
               <input value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />
             </label>
             <button type="button" className={p2.secondary} disabled={busy || !name.trim()}
               onClick={() => void run({ kind: 'start', category, name })}>{t('ops.gitflow.start')}</button>
           </div>
-          <div className={p2.settingControls}>
-            <label>
+          <div className={styles.workflow}>
+            <label className={p2.field}>
               {t('ops.gitflow.source')}
               <select value={source} disabled={busy} onChange={(event) => setSource(event.target.value)}>
                 <option value="">—</option>
@@ -136,7 +181,7 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
               </select>
             </label>
             {source && !source.startsWith('feature/') ? (
-              <label>
+              <label className={p2.field}>
                 {t('ops.gitflow.tag')}
                 <input value={tag} disabled={busy} onChange={(event) => setTag(event.target.value)} />
               </label>
@@ -148,8 +193,8 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
         </div>
       ) : null}
       {job ? (
-        <div className={p2.banner} role="status">
-          <strong>{t(job.done ? 'ops.gitflow.done' : 'ops.gitflow.pending', { source: job.plan.source })}</strong>
+        <div className={styles.section}>
+          <strong role="status">{t(job.done ? 'ops.gitflow.done' : 'ops.gitflow.pending', { source: job.plan.source })}</strong>
           <ul>
             {job.plan.steps.map((step) => <li key={step.branch}>
               {step.branch} · {step.after ? t('ops.gitflow.integrated', { sha: step.after.slice(0, 10) }) : t('ops.gitflow.waiting')}
@@ -171,11 +216,12 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
           ) : null}
         </div>
       ) : null}
-      {error ? <p role="alert">{error}</p> : null}
+      {error ? <p className={p2.errorText} role="alert">{error}</p> : null}
       <ConfirmBar open={decision !== null} title={confirmTitle} confirmLabel={confirmTitle}
         consequence={decision?.kind === 'finish' ? t('ops.gitflow.plan', {
           source: decision.plan.source, sha: decision.plan.sourceSha.slice(0, 10),
         }) : decision?.kind === 'closePlan' ? t('ops.gitflow.closeHint') : job?.plan.source ?? ''}
+        tone={decision?.kind === 'deleteSource' ? 'danger' : 'primary'}
         busy={busy} onCancel={() => setDecision(null)}
         onConfirm={() => { if (decision) void run(decision) }}>
         {decision?.kind === 'finish' ? (

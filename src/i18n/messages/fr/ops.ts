@@ -2,7 +2,11 @@ const messages = {
   'ops.submodule.update': 'Mettre à jour',
   // Rebase interactif
   'ops.gitflow.title': 'Gitflow',
-  'ops.gitflow.enable': 'Activer Gitflow dans ce dépôt',
+  'ops.gitflow.enable': 'Activer Gitflow',
+  'ops.gitflow.disable': 'Désactiver Gitflow',
+  'ops.gitflow.activeBranches': 'Production : {production} · Intégration : {integration}',
+  'ops.gitflow.disabledHint': 'Activez les workflows de branches pour ce dépôt.',
+  'ops.gitflow.needsBranches': 'Gitflow nécessite deux branches locales distinctes.',
   'ops.gitflow.production': 'Branche de production',
   'ops.gitflow.integration': 'Branche d’intégration',
   'ops.gitflow.kind': 'Type de branche',

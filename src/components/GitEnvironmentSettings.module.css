@@ -1,0 +1,18 @@
+.executable {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+
+.editor {
+  display: grid;
+  flex-basis: 100%;
+  gap: 8px;
+  max-width: 480px;
+  min-width: 0;
+}
+
+.editor input {
+  width: 100%;
+  min-width: 0;
+}

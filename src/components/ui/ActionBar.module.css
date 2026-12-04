@@ -1,7 +1,18 @@
+.slot,
+.standalone {
+  position: fixed;
+  inset-block-start: min(60px, 12dvh);
+  right: 12px;
+  z-index: var(--z-dialog);
+  width: min(440px, calc(100vw - 24px));
+}
+
 .slot {
   display: flex;
   flex-direction: column;
-  flex-shrink: 0;
+  gap: 8px;
+  max-height: 84dvh;
+  pointer-events: none;
 }
 
 .slot:empty {
@@ -9,15 +20,19 @@
 }
 
 .bar {
-  --bar-accent: var(--accent);
-  --bar-soft: var(--accent-soft);
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 8px 12px 8px 14px;
-  border-bottom: 1px solid var(--border);
-  border-left: 3px solid var(--bar-accent);
-  background: linear-gradient(var(--bar-soft), var(--bar-soft)), var(--surface-raised);
+  --bar-accent: var(--muted);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  pointer-events: auto;
+  gap: 8px 10px;
+  max-height: 84dvh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-pop);
   color: var(--text);
   animation: enter 140ms ease-out;
 }
@@ -29,7 +44,6 @@
 
 .bar[data-tone='danger'] {
   --bar-accent: var(--error);
-  --bar-soft: var(--error-soft);
 }
 
 .icon {
@@ -72,26 +86,16 @@
   margin: 2px 0 0;
 }
 
-.choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 14px;
-  margin-top: 6px;
-  color: var(--text);
-  font-size: 12px;
+.detail label:has(> input:not([type]), > input[type='text'], > select) {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
 }
 
-.choice label {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.choice select,
-.choice input[type='text'] {
-  height: 28px;
-  max-width: 240px;
+.detail :is(select, input:not([type]), input[type='text']) {
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
   padding: 2px 8px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -107,6 +111,7 @@
 }
 
 .actions {
+  grid-column: 2;
   display: flex;
   flex: none;
   flex-wrap: wrap;
@@ -124,15 +129,5 @@
 @media (prefers-reduced-motion: reduce) {
   .bar {
     animation: none;
-  }
-}
-
-@media (max-width: 720px) {
-  .bar {
-    flex-wrap: wrap;
-  }
-
-  .actions {
-    width: 100%;
   }
 }

@@ -3957,7 +3957,7 @@ export function Workbench({
       >
         <label>
           {t('workbench.stashName.label')}
-          <input value={stashName?.value ?? ''} maxLength={160}
+          <input data-autofocus value={stashName?.value ?? ''} maxLength={160}
             onChange={(event) => {
               const value = event.target.value
               setStashName((current) => current ? { ...current, value } : current)
