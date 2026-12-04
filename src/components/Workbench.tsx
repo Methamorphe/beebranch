@@ -40,8 +40,6 @@ import {
   stashCreate,
   stashDrop,
   stashPop,
-  syncFetchAll,
-  syncPull,
   syncPush,
   type CloneInput,
   type DiffRequest,
@@ -165,10 +163,10 @@ import { GraphCanvas } from './GraphCanvas'
 import { RecoveryPanel } from './RecoveryPanel'
 import { RepoStatus } from './RepoStatus'
 import { SearchPanel } from './SearchPanel'
+import { preparePull } from '../lib/reviewedPull'
 import { SquashDialog } from './SquashDialog'
 import { SyncPanel } from './SyncPanel'
 import { AutoFetchPrompt } from './AutoFetchPrompt'
-import { loadAutoFetchMinutes, onAutoFetchChanged } from '../lib/autoFetch'
 import { TagDialog } from './TagDialog'
 import { ToolsPanel } from './ToolsPanel'
 import { WorktreeDialog } from './WorktreeDialog'
@@ -501,46 +499,6 @@ export function Workbench({
     [repoId],
   )
 
-  /**
-   * Background auto-fetch. The interval lives in `git.autoFetchMinutes`; `0`
-   * disables it. The timer restarts when the value changes (Settings, Sync
-   * panel or first-open prompt). Failures stay silent: a background fetch
-   * never interrupts the user with an error, and the manual Fetch reports them.
-   */
-  useEffect(() => {
-    if (!repoId) {
-      return
-    }
-    const id = repoId
-    let cancelled = false
-    let timer: number | undefined
-    const stop = () => {
-      if (timer !== undefined) {
-        window.clearInterval(timer)
-        timer = undefined
-      }
-    }
-    const start = () => {
-      void loadAutoFetchMinutes()
-        .then((minutes) => {
-          stop()
-          if (cancelled || minutes <= 0) {
-            return
-          }
-          timer = window.setInterval(() => {
-            void syncFetchAll(id).catch(() => undefined)
-          }, minutes * 60_000)
-        })
-        .catch(() => undefined)
-    }
-    start()
-    const unsubscribe = onAutoFetchChanged(start)
-    return () => {
-      cancelled = true
-      unsubscribe()
-      stop()
-    }
-  }, [repoId])
   const pushActionError = useToastChannel('workbench-error', 'error')
   const openConflictsRef = useRef<() => void>(() => {})
   const setActionError = useCallback((message: string | ToastNotice | null) => {
@@ -3307,24 +3265,11 @@ export function Workbench({
                       const entry = refMenu.entry
                       setRefMenu(null)
                       const remote = pushTarget(entry).remote
-                      void confirmOperation({
-                        title: t('workbench.operationPreview.title.pull', {
-                          branch: entry.name,
-                          remote,
-                        }),
-                        confirmLabel: t('workbench.operationPreview.action.pull'),
-                        operation: { kind: 'pull', remote, branch: entry.name },
-                      }).then((confirmed) => {
-                        if (!confirmed) return
-                        void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), () =>
-                          syncPull({
-                            repoId,
-                            remote,
-                            branch: entry.name,
-                            strategy: 'ffOnly',
-                          }),
-                        )
-                      })
+                      void preparePull({ repoId, remote, branch: entry.name, strategy: 'ffOnly' }, confirmOperation)
+                        .then((execute) => {
+                          if (execute) void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), execute)
+                        })
+                        .catch((cause) => setActionError(presentError(cause)))
                     })
                   : null}
                 {(() => {

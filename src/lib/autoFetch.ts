@@ -8,7 +8,8 @@
  * was opened.
  */
 
-import { preferenceGet, preferenceSet } from '../ipc/commands'
+import { useEffect, useState } from 'react'
+import { preferenceGet, preferenceSet, syncFetchAll, syncInProgress } from '../ipc/commands'
 import type { MessageKey } from '../i18n'
 
 export const AUTO_FETCH_PREFERENCE = 'git.autoFetchMinutes'
@@ -70,4 +71,59 @@ export async function loadAutoFetchMinutes(): Promise<number> {
 export function onAutoFetchChanged(listener: () => void): () => void {
   window.addEventListener(CHANGED_EVENT, listener)
   return () => window.removeEventListener(CHANGED_EVENT, listener)
+}
+
+type FetchStatus = { lastSuccess?: number; failures: number }
+const statusByRepo = new Map<string, FetchStatus>()
+
+/** Maintain one timer for the active repository, with per-repository backoff. */
+export function useBackgroundFetch(repoId: string | null, paused: boolean) {
+  const [, update] = useState(0)
+
+  useEffect(() => {
+    if (!repoId || paused) return
+    const id = repoId
+    let disposed = false
+    let timer: number | undefined
+    let revision = 0
+
+    const schedule = (minutes: number, version: number) => {
+      if (disposed || version !== revision || minutes <= 0) return
+      const failures = statusByRepo.get(id)?.failures ?? 0
+      const delay = Math.min(minutes * Math.pow(2, Math.min(failures, 5)), 60)
+      timer = window.setTimeout(async () => {
+        if (!syncInProgress(id)) {
+          const previous = statusByRepo.get(id)
+          try {
+            const { data } = await syncFetchAll(id)
+            if (data.length > 0) {
+              statusByRepo.set(id, data.some(({ error }) => error)
+                ? { ...previous, failures: (previous?.failures ?? 0) + 1 }
+                : { lastSuccess: Date.now(), failures: 0 })
+            }
+          } catch {
+            statusByRepo.set(id, { ...previous, failures: (previous?.failures ?? 0) + 1 })
+          }
+          if (!disposed) update((value) => value + 1)
+        }
+        schedule(minutes, version)
+      }, delay * 60_000)
+    }
+
+    const start = () => {
+      const version = ++revision
+      window.clearTimeout(timer)
+      void loadAutoFetchMinutes().then((minutes) => schedule(minutes, version)).catch(() => undefined)
+    }
+
+    start()
+    const unsubscribe = onAutoFetchChanged(start)
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+      unsubscribe()
+    }
+  }, [repoId, paused])
+
+  return repoId ? statusByRepo.get(repoId) : undefined
 }

@@ -24,6 +24,7 @@ use crate::{stash, state};
 pub enum PullStrategy {
     Auto,
     FfOnly,
+    FfOrMerge,
     Rebase,
     /// `--rebase=merges`: replay local commits, keep local merge commits.
     RebaseMerges,
@@ -114,6 +115,18 @@ fn validate_branch(branch: &str) -> Result<(), AppError> {
         )));
     }
     Ok(())
+}
+
+pub(crate) fn pull_allows_fast_forward(
+    runner: &GitRunner,
+    worktree: &Path,
+) -> Result<bool, AppError> {
+    let pull_ff = config_value(runner, worktree, "pull.ff")?;
+    let merge_ff = config_value(runner, worktree, "merge.ff")?;
+    Ok(!matches!(
+        pull_ff.as_deref().or(merge_ff.as_deref()),
+        Some("false" | "no" | "off" | "0")
+    ))
 }
 
 /// Start a streaming fetch.
@@ -227,6 +240,7 @@ pub fn pull(
         .arg("--no-autostash");
     let spec = match strategy {
         PullStrategy::FfOnly => spec.arg("--ff-only"),
+        PullStrategy::FfOrMerge => spec.arg("--no-rebase").arg("--ff"),
         PullStrategy::Rebase => spec.arg("--rebase"),
         PullStrategy::RebaseMerges => spec.arg("--rebase=merges"),
         PullStrategy::Merge | PullStrategy::Auto => spec.arg("--no-rebase"),

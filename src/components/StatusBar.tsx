@@ -3,6 +3,7 @@ import type { ViewId } from '../data/navigation'
 import { operationJournal, refsGet } from '../ipc/commands'
 import { presentError } from '../ipc/client'
 import { formatDurationMs, formatNumber, useI18n, type I18n, type MessageKey } from '../i18n'
+import { useBackgroundFetch } from '../lib/autoFetch'
 import { operationElapsedMs } from '../lib/operationDuration'
 import type { OperationRecord, RepoView } from '../types/git'
 import { ActionMenu } from './ActionMenu'
@@ -68,8 +69,9 @@ export function StatusBar({
   onUndo,
   onError,
 }: Props) {
-  const { t, plural } = useI18n()
+  const { t, plural, locale } = useI18n()
   const repoId = repo?.repo.repoId ?? null
+  const fetchStatus = useBackgroundFetch(repoId, Boolean(repo?.state.operation))
   const worktree = repo?.state.worktree
   const conflicts = repo?.state.conflicts.files.length ?? 0
   const activeOperation = operation(repo, t)
@@ -199,6 +201,14 @@ export function StatusBar({
         })}
         <button type="button" onClick={() => onNavigate('recovery')}>{t('shell.action.journalAndRecovery')}</button>
       </ActionMenu>
+      {fetchStatus ? (
+        <button type="button" className={styles.segment} onClick={() => onNavigate('sync')}>
+          {fetchStatus.lastSuccess
+            ? t('shell.statusBar.lastFetch', { time: new Date(fetchStatus.lastSuccess).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }) })
+            : t('shell.statusBar.noRecentFetch')}
+          {fetchStatus.failures > 0 ? ` · ${t('shell.statusBar.fetchRetry')}` : ''}
+        </button>
+      ) : null}
       <span className={styles.srOnly} role="status">
         {activeOperation ? t('shell.operation.inProgressValue', { operation: activeOperation }) : ''}
       </span>

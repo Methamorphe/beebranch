@@ -900,8 +900,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   })()`)
   await waitFor(client, `document.body.innerText.includes('Opération en cours :')`, 'merge conflict state')
   await evaluate(client, `Array.from(document.querySelectorAll('main button')).find((button) => button.textContent.trim() === 'Résoudre').click()`)
-  await waitFor(client, `document.querySelector('[data-central-editor] input, [data-central-editor] textarea') !== null`, 'central conflict editor')
-  await waitFor(client, `document.querySelector('[aria-label="Résoudre les conflits par région"]') !== null`, 'conflict regions')
+  await waitFor(client, `document.querySelector('[data-central-editor] [aria-label="Résoudre les conflits par région"]') !== null`, 'central conflict regions')
   await check('conflict-region-listed', `document.querySelector('[aria-label="Résoudre les conflits par région"] [data-region="0"]') !== null`)
   await evaluate(client, `Array.from(document.querySelectorAll('[aria-label="Résoudre les conflits par région"] button')).find((button) => button.getAttribute('aria-label') === 'Garder theirs').click()`)
   await check('conflict-region-choice-writes-marker-free-result', `[...document.querySelectorAll('[data-kind="focus"] code')].map((node) => node.textContent).join('\\n').trimEnd() === 'theirs'`)
@@ -961,6 +960,52 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `(() => { document.querySelectorAll('[data-toasts] button[aria-label="Fermer"]').forEach((button) => button.click()); window.__TAURI_INTERNALS__.invoke = window.__toastInvoke; return true })()`)
   await delay(60)
   await check('error-toast-dismisses', `!document.querySelector('[data-toasts] [role="alert"]')`)
+
+  // Pull fetches before deciding, pins the reviewed commit and only asks
+  // when local commits would also be integrated.
+  await evaluate(client, `(() => {
+    window.__reviewedPullInvoke = window.__TAURI_INTERNALS__.invoke
+    window.__reviewedPullCalls = []
+    window.__reviewedPullDiverged = false
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === 'sync_fetch') {
+        window.__reviewedPullCalls.push([command, args.request])
+        return Promise.resolve({})
+      }
+      if (command === 'operation_preview' && args.request.operation.kind === 'pull') {
+        window.__reviewedPullCalls.push([command, args.request.operation])
+        return Promise.resolve({
+          commits: 2, behind: window.__reviewedPullDiverged ? 1 : 0, files: 1,
+          additions: 2, deletions: 1, conflictCheck: 'clean', conflictedFiles: [],
+          stashesLocalChanges: true, upstreamMissing: false, pullFastForward: true,
+          pullHeads: { local: '1'.repeat(40), localBranch: 'main', remote: '2'.repeat(40) },
+        })
+      }
+      if (command === 'sync_pull') {
+        window.__reviewedPullCalls.push([command, args.request])
+        return Promise.resolve({ data: { kind: 'pull', localChangesRestored: true } })
+      }
+      return window.__reviewedPullInvoke(command, args)
+    }
+    return true
+  })()`)
+  const clickToolbarPull = `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Pull').click()`
+  await evaluate(client, clickToolbarPull)
+  await waitFor(client, `window.__reviewedPullCalls.some(([command]) => command === 'sync_pull')`, 'reviewed fast-forward pull')
+  await check('fast-forward-pull-fetches-and-pins-reviewed-commit', `(() => {
+    const calls = window.__reviewedPullCalls
+    return calls[0][0] === 'sync_fetch' && calls[1][0] === 'operation_preview'
+      && calls[2][1].expectedHeads.remote === '2'.repeat(40)
+      && calls[2][1].strategy === 'ffOnly'
+      && !document.querySelector('[role="alertdialog"]')
+  })()`)
+  await evaluate(client, 'window.__reviewedPullDiverged = true')
+  await evaluate(client, clickToolbarPull)
+  await waitFor(client, `document.querySelector('[role="alertdialog"]') !== null`, 'diverged pull confirmation')
+  await check('diverged-pull-awaits-confirmation', `window.__reviewedPullCalls.filter(([command]) => command === 'sync_pull').length === 1`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
+  await waitFor(client, `document.querySelector('[role="alertdialog"]') === null`, 'cancel diverged pull')
+  await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__reviewedPullInvoke')
 
   // Clicking a repository tab while settings are open leaves them for the graph.
   await click('button[aria-label="Profils et réglages"]')

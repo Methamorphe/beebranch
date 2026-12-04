@@ -45,6 +45,8 @@ pub struct OperationPreview {
     pub stashes_local_changes: bool,
     /// The remote branch is unknown: the first push creates it.
     pub upstream_missing: bool,
+    pub pull_heads: Option<PullHeads>,
+    pub pull_fast_forward: bool,
     /// Set when the operation would refuse to run right now.
     pub blocked_reason: Option<String>,
 }
@@ -61,9 +63,20 @@ impl Default for OperationPreview {
             conflicted_files: Vec::new(),
             stashes_local_changes: false,
             upstream_missing: false,
+            pull_heads: None,
+            pull_fast_forward: false,
             blocked_reason: None,
         }
     }
+}
+
+/// Commit pair reviewed by the user for a pull.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullHeads {
+    pub local: String,
+    pub local_branch: Option<String>,
+    pub remote: String,
 }
 
 /// Operation described by the confirmation bar.
@@ -133,13 +146,16 @@ pub fn operation(
                     Some("Résolvez les conflits en cours avant de lancer le pull.".to_owned());
             }
             preview.stashes_local_changes = status.counts.is_dirty() && !status.branch.unborn;
-            let Some(upstream) = upstream_of(runner, worktree, branch, remote) else {
+            let Some(heads) = pull_heads(runner, worktree, remote, branch) else {
                 preview.upstream_missing = true;
                 preview.blocked_reason = Some(format!(
                     "La branche {remote}/{branch} est inconnue : lancez un fetch avant le pull."
                 ));
                 return Ok(preview);
             };
+            let upstream = heads.remote.clone();
+            preview.pull_heads = Some(heads);
+            preview.pull_fast_forward = crate::sync::pull_allows_fast_forward(runner, worktree)?;
             preview.commits = count(runner, worktree, &format!("HEAD..{upstream}"))?;
             preview.behind = count(runner, worktree, &format!("{upstream}..HEAD"))?;
             let (files, additions, deletions) =
@@ -448,9 +464,17 @@ fn numstat_totals(text: &str) -> (u32, u32, u32) {
     (files, additions, deletions)
 }
 
-fn upstream_of(runner: &GitRunner, worktree: &Path, branch: &str, remote: &str) -> Option<String> {
-    resolve_opt(runner, worktree, &format!("refs/remotes/{remote}/{branch}"))
-        .or_else(|| resolve_opt(runner, worktree, &format!("{branch}@{{upstream}}")))
+pub fn pull_heads(
+    runner: &GitRunner,
+    worktree: &Path,
+    remote: &str,
+    branch: &str,
+) -> Option<PullHeads> {
+    Some(PullHeads {
+        local: resolve_opt(runner, worktree, "HEAD")?,
+        local_branch: read_status(runner, worktree, Some(0)).ok()?.branch.head,
+        remote: resolve_opt(runner, worktree, &format!("refs/remotes/{remote}/{branch}"))?,
+    })
 }
 
 fn resolve(runner: &GitRunner, worktree: &Path, revision: &str) -> Result<String, AppError> {

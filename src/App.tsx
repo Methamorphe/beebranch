@@ -50,7 +50,6 @@ import {
   redoApply,
   stashList,
   syncFetchAll,
-  syncPull,
   syncPush,
   undoApply,
   undoStatus,
@@ -61,6 +60,8 @@ import {
   workspaceRemoveRepo,
 } from './ipc/commands'
 import { useRepoEvents } from './hooks/useRepoEvents'
+import { usePullStrategy } from './lib/pullStrategy'
+import { preparePull } from './lib/reviewedPull'
 import { pullNotice } from './lib/syncNotice'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useZoom } from './hooks/useZoom'
@@ -132,6 +133,7 @@ function applyDensity(density: Density) {
 }
 
 export default function App() {
+  const pullStrategy = usePullStrategy()
   const [repos, setRepos] = useState<RepoView[]>([])
   usePipelineFailureNotifications(repos)
   const reposRef = useRef(repos)
@@ -1642,21 +1644,16 @@ export default function App() {
           }
           const [remote, ...rest] = repo.state.head.upstream.split('/')
           const branch = rest.join('/')
-          void (
-            confirmOperation.current?.({
-              title: t('workbench.operationPreview.title.pull', { branch, remote }),
-              confirmLabel: t('workbench.operationPreview.action.pull'),
-              operation: { kind: 'pull', remote, branch },
-            }) ?? Promise.resolve(false)
-          )
-            .then((confirmed) =>
-              confirmed
-                ? syncPull({ repoId, remote, branch }).then(({ data }) => {
-                    setNotice(pullNotice(data))
-                    return refresh()
-                  })
-                : undefined,
-            )
+          const confirm = confirmOperation.current
+          if (!confirm) return
+          void preparePull({ repoId, remote, branch, strategy: pullStrategy }, confirm)
+            .then(async (execute) => {
+              if (!execute) return
+              const result = await execute()
+              if (!result) return
+              setNotice(pullNotice(result.data))
+              await refresh()
+            })
             .catch((cause) => setError(presentError(cause)))
         },
       },
@@ -1794,7 +1791,7 @@ export default function App() {
       },
     })
     return items
-  }, [navigate, openHistoryAction, openFindInGraph, newBranch, repoId, repo, refresh, requestClose, theme, openRepositoryDialog, openInitDialog, openLauncher, undoState, performUndo, workspaces, activeWorkspaceId, switching, switchWorkspace, clearWorkspace, shortcuts, locale, view, favourites, openFavourite, rememberFavourite, setNotice])
+  }, [navigate, openHistoryAction, openFindInGraph, newBranch, repoId, repo, refresh, requestClose, theme, openRepositoryDialog, openInitDialog, openLauncher, undoState, performUndo, workspaces, activeWorkspaceId, switching, switchWorkspace, clearWorkspace, shortcuts, locale, view, favourites, openFavourite, rememberFavourite, setNotice, pullStrategy])
 
   useZoom()
 
