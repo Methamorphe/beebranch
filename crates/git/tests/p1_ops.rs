@@ -1272,6 +1272,153 @@ fn push_after_commit_can_pin_a_sha_to_a_different_remote_branch() {
 }
 
 #[test]
+fn interactive_cherry_pick_reorders_rewords_and_drops_commits() {
+    use history::{RebaseAction, RebaseStep};
+    let fixture = dirty_fixture();
+    fixture.run(GitSubcommand::Switch, &["-c", "source"], &[]);
+    fixture.commit("first", "first\n", "first");
+    let first = fixture.rev_parse(&["HEAD"]);
+    fixture.commit("second", "second\n", "second");
+    let second = fixture.rev_parse(&["HEAD"]);
+    fixture.commit("third", "third\n", "third");
+    let third = fixture.rev_parse(&["HEAD"]);
+    fixture.run(GitSubcommand::Switch, &["main"], &[]);
+    let start = fixture.rev_parse(&["HEAD"]);
+    let selected = vec![first.clone(), second.clone(), third.clone()];
+    let result = history::cherry_pick_interactive(
+        fixture.runner(),
+        fixture.path(),
+        &start,
+        &selected,
+        &[
+            RebaseStep {
+                sha: third.clone(),
+                action: RebaseAction::Reword,
+                message: Some("reviewed third".into()),
+            },
+            RebaseStep {
+                sha: second,
+                action: RebaseAction::Drop,
+                message: None,
+            },
+            RebaseStep {
+                sha: first,
+                action: RebaseAction::Pick,
+                message: None,
+            },
+        ],
+    )
+    .unwrap();
+    assert!(result.state.operation.is_none());
+    assert!(fixture.path().join("first").exists());
+    assert!(fixture.path().join("third").exists());
+    assert!(!fixture.path().join("second").exists());
+    assert_eq!(fixture.rev_parse(&["source"]), third);
+    let output = fixture
+        .runner()
+        .run(
+            &CommandSpec::new(GitSubcommand::Log, fixture.path())
+                .args(["--format=%s", "--max-count=2"]),
+        )
+        .unwrap()
+        .ensure_success()
+        .unwrap();
+    assert_eq!(output.stdout.text_lossy().trim(), "first\nreviewed third");
+}
+
+#[test]
+fn interactive_cherry_pick_conflict_can_abort_to_original_tip() {
+    use history::{RebaseAction, RebaseStep};
+    let fixture = dirty_fixture();
+    fixture.run(GitSubcommand::Switch, &["-c", "source"], &[]);
+    fixture.commit("a.txt", "source\n", "source");
+    let sha = fixture.rev_parse(&["HEAD"]);
+    fixture.run(GitSubcommand::Switch, &["main"], &[]);
+    fixture.commit("a.txt", "local\n", "local");
+    let start = fixture.rev_parse(&["HEAD"]);
+    let outcome = history::cherry_pick_interactive(
+        fixture.runner(),
+        fixture.path(),
+        &start,
+        &[sha.clone()],
+        &[RebaseStep {
+            sha,
+            action: RebaseAction::Pick,
+            message: None,
+        }],
+    )
+    .unwrap();
+    assert!(outcome.conflicted);
+    assert!(outcome.state.operation.is_some());
+    history::abort_operation(fixture.runner(), fixture.path()).unwrap();
+    assert_eq!(fixture.rev_parse(&["HEAD"]), start);
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("a.txt")).unwrap(),
+        "local\n"
+    );
+}
+
+#[test]
+fn squash_merge_prepares_index_and_abort_restores_original_worktree() {
+    use beebranch_git::undo::{self, ReversibleAction};
+    let fixture = dirty_fixture();
+    fixture.run(GitSubcommand::Switch, &["-c", "source"], &[]);
+    fixture.commit("squashed", "local change\n", "squashed");
+    let source = fixture.rev_parse(&["HEAD"]);
+    fixture.run(GitSubcommand::Switch, &["main"], &[]);
+    let head = fixture.rev_parse(&["HEAD"]);
+    let discovery = fixture.discover();
+    let runner = fixture.runner();
+    let outcome = history::squash_merge(runner, fixture.path(), &source).unwrap();
+    assert!(!outcome.conflicted);
+    assert_eq!(fixture.rev_parse(&["HEAD"]), head);
+    assert_eq!(file_content(&fixture, ":squashed"), "local change\n");
+    let after = undo::capture(runner, &discovery, &[], &[]).unwrap();
+    let action = ReversibleAction::AbortSquash { head };
+    fixture.write("squashed", "later change\n");
+    assert!(undo::preview_preconditions(runner, &discovery, &action, &after).is_err());
+    fixture.write("squashed", "local change\n");
+    undo::preview_preconditions(runner, &discovery, &action, &after).unwrap();
+    undo::apply(runner, &discovery, &action, &mut |_| Ok(())).unwrap();
+    assert!(!fixture.path().join("squashed").exists());
+}
+
+#[test]
+fn rebase_range_replays_only_the_selected_linear_tip_onto_destination() {
+    let fixture = dirty_fixture();
+    let base = fixture.rev_parse(&["HEAD"]);
+    fixture.run(GitSubcommand::Switch, &["-c", "destination"], &[]);
+    fixture.commit("remote", "destination\n", "new base");
+    let target = fixture.rev_parse(&["HEAD"]);
+    fixture.run(GitSubcommand::Switch, &["main"], &[]);
+    fixture.commit("one", "one\n", "first selected");
+    let first = fixture.rev_parse(&["HEAD"]);
+    fixture.commit("two", "two\n", "second selected");
+    let second = fixture.rev_parse(&["HEAD"]);
+    assert!(history::rebase_range(
+        fixture.runner(),
+        fixture.path(),
+        &base,
+        &target,
+        std::slice::from_ref(&first)
+    )
+    .is_err());
+    let outcome = history::rebase_range(
+        fixture.runner(),
+        fixture.path(),
+        &base,
+        &target,
+        &[first, second],
+    )
+    .unwrap();
+    assert!(!outcome.conflicted);
+    assert_eq!(fixture.rev_parse(&["HEAD~2"]), target);
+    assert!(fixture.path().join("remote").exists());
+    assert!(fixture.path().join("one").exists());
+    assert!(fixture.path().join("two").exists());
+}
+
+#[test]
 fn commit_template_uses_git_configuration_and_comment_marker() {
     let fixture = dirty_fixture();
     fixture.write("my template.txt", "Subject\n; guidance\n# literal\n");

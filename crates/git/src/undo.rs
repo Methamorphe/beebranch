@@ -184,9 +184,9 @@ impl Guard {
                 head: true,
                 ..Self::default()
             },
-            ReversibleAction::AbortOperation { .. } | ReversibleAction::ApplyStash { .. } => {
-                Self::FULL
-            }
+            ReversibleAction::AbortOperation { .. }
+            | ReversibleAction::AbortSquash { .. }
+            | ReversibleAction::ApplyStash { .. } => Self::FULL,
             ReversibleAction::DiscardPatch { .. }
             | ReversibleAction::UpdateRef { .. }
             | ReversibleAction::CreateRef { .. }
@@ -591,6 +591,9 @@ pub enum ReversibleAction {
     Sequence {
         actions: Vec<ReversibleAction>,
     },
+    AbortSquash {
+        head: String,
+    },
     DiscardPatch {
         encoded: String,
         reverse: bool,
@@ -750,6 +753,16 @@ pub fn apply(
             }
             Ok(())
         }
+        ReversibleAction::AbortSquash { head } => exec(
+            runner,
+            CommandSpec::new(GitSubcommand::Reset, worktree)
+                .arg("--merge")
+                .arg(head),
+            "abort-squash",
+            "git reset --merge".to_owned(),
+            Some(head.clone()),
+            on_step,
+        ),
         ReversibleAction::DiscardPatch {
             encoded,
             reverse,

@@ -224,6 +224,8 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             commands::profiles::profile_gitlab_activate,
             commands::history::rebase_candidates,
             commands::history::history_rebase_interactive,
+            commands::history::history_squash_merge,
+            commands::history::history_rebase_range,
             commands::history::history_squash_preview,
             commands::history::history_squash,
             commands::history::history_cherry_pick,

@@ -177,3 +177,19 @@
 .wipDraft { color:var(--text); }
 .wipDraftEmpty { color:var(--muted); }
 .wipDraft:focus-visible, .wipDraftEmpty:focus-visible { outline:2px solid var(--accent-text); outline-offset:-2px; border-radius:2px; }
+
+.targetBranchStatus {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 24px;
+  padding: 3px 6px;
+  color: var(--muted);
+}
+
+.targetBranchStatus span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 10ch;
+}

@@ -18,6 +18,8 @@ type Props = {
   state: RepoState
   onMutated: () => void
   initialUpstream?: string
+  selectedCommits?: CommitSummary[]
+  currentHeadSha?: string
   onCompleted?: () => void
   onDirtyChange?: (dirty: boolean) => void
   onNavigateConflicts: () => void
@@ -46,7 +48,7 @@ function defaultUpstream(branches: RefEntry[], state: RepoState): string {
 }
 
 export function RebasePanel(props: Props) {
-  return <RebaseWorkspace key={`${props.repoId}:${props.initialUpstream ?? ''}`} {...props} />
+  return <RebaseWorkspace key={`${props.repoId}:${props.initialUpstream ?? ''}:${props.selectedCommits?.map(({ sha }) => sha).join(',') ?? ''}`} {...props} />
 }
 
 function RebaseWorkspace({
@@ -56,6 +58,8 @@ function RebaseWorkspace({
   onMutated,
   onNavigateConflicts,
   initialUpstream,
+  selectedCommits,
+  currentHeadSha,
   onCompleted,
   onDirtyChange,
   onAmendHead,
@@ -63,8 +67,8 @@ function RebaseWorkspace({
   const { t } = useI18n()
   const [branches, setBranches] = useState<RefEntry[]>([])
   const [upstream, setUpstream] = useState(initialUpstream ?? '')
-  const [plan, setPlan] = useState<RebaseStep[]>([])
-  const [commits, setCommits] = useState<CommitSummary[]>([])
+  const [plan, setPlan] = useState<RebaseStep[]>(() => selectedCommits?.map(({ sha }) => ({ sha, action: 'pick' })) ?? [])
+  const [commits, setCommits] = useState<CommitSummary[]>(() => selectedCommits ?? [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -79,7 +83,10 @@ function RebaseWorkspace({
   const basesId = useId()
   const blocked = Boolean(state.operation) || state.conflicts.files.length > 0
   const dirtyWorktree = state.worktree.staged > 0 || state.worktree.unstaged > 0
-  const validPlan = loadedPlan?.generation === generation && loadedPlan.upstream === upstream.trim()
+  const validPlan = selectedCommits
+    ? Boolean(currentHeadSha && currentHeadSha === initialUpstream)
+    : loadedPlan?.generation === generation && loadedPlan.upstream === upstream.trim()
+  const emptySelection = selectedCommits && plan.every(({ action }) => action === 'drop')
 
   useEffect(() => {
     onDirtyChange?.(plan.length > 0)
@@ -96,6 +103,7 @@ function RebaseWorkspace({
   }, [])
 
   useEffect(() => {
+    if (selectedCommits) return
     request.current += 1
     if (!mutating.current) {
       pending.current = false
@@ -108,9 +116,10 @@ function RebaseWorkspace({
     return () => {
       request.current += 1
     }
-  }, [generation, upstream, blocked])
+  }, [generation, upstream, blocked, selectedCommits])
 
   useEffect(() => {
+    if (selectedCommits) return
     let cancelled = false
     void refsGet(repoId)
       .then((result) => {
@@ -127,7 +136,7 @@ function RebaseWorkspace({
     return () => {
       cancelled = true
     }
-  }, [repoId, generation, state])
+  }, [repoId, generation, state, selectedCommits])
 
   const loadPlan = async () => {
     if (pending.current) return
@@ -229,6 +238,7 @@ function RebaseWorkspace({
         repoId,
         upstream: upstream.trim(),
         steps: plan,
+        selected: selectedCommits?.map(({ sha }) => sha),
       })
       if (!mounted.current) return
       setPlan([])
@@ -241,7 +251,7 @@ function RebaseWorkspace({
           : 'ops.rebase.notice.editPaused'))
         onNavigateConflicts()
       } else {
-        setNotice(t('ops.rebase.notice.done'))
+        setNotice(t(selectedCommits ? 'workbench.notice.cherryPickDone' : 'ops.rebase.notice.done'))
         onCompleted?.()
       }
     } catch (cause) {
@@ -262,7 +272,7 @@ function RebaseWorkspace({
       : null
   const head =
     state.head?.kind === 'branch' ? state.head.name : t('ops.rebase.detachedHead')
-  const summary = ACTIONS.map((action) => ({
+  const summary = ACTIONS.filter(({ value }) => !selectedCommits || value !== 'edit').map((action) => ({
     label: t(action.labelKey).toLowerCase(),
     count: plan.filter((step) => step.action === action.value).length,
   })).filter((entry) => entry.count > 0)
@@ -270,6 +280,7 @@ function RebaseWorkspace({
   return (
     <div className={p2.screen}>
       <div className={p2.toolbar}>
+        {selectedCommits ? <span>{t('ops.rebase.cherryPickTarget', { head })}</span> : <>
         <label className={`${p2.fieldInline} ${p2.grow}`}>
           <span className={p2.toolbarLabel}>{t('ops.rebase.baseLabel')}</span>
           <input
@@ -299,9 +310,10 @@ function RebaseWorkspace({
         <span className={p2.chip}>
           {head} → {upstream || t('ops.rebase.baseFallback')}
         </span>
+        </>}
       </div>
 
-      <div className={p2.banner}>{t('ops.rebase.historyWarning')}</div>
+      {!selectedCommits ? <div className={p2.banner}>{t('ops.rebase.historyWarning')}</div> : null}
       {active ? (
         <div className={`${p2.banner} ${p2.bannerInfo}`}>
           <span>{t('ops.rebase.inProgress')}</span>
@@ -395,7 +407,7 @@ function RebaseWorkspace({
                             update(index, { action: event.target.value as RebaseAction })
                           }
                         >
-                          {ACTIONS.map((action) => (
+                          {ACTIONS.filter(({ value }) => !selectedCommits || value !== 'edit').map((action) => (
                             <option key={action.value} value={action.value}>
                               {t(action.labelKey)}
                             </option>
@@ -471,17 +483,17 @@ function RebaseWorkspace({
                   type="button"
                   className={p2.ghost}
                   disabled={busy}
-                  onClick={() => setPlan([])}
+                  onClick={() => setPlan(selectedCommits?.map(({ sha }) => ({ sha, action: 'pick' })) ?? [])}
                 >
                   {t('ops.rebase.resetPlan')}
                 </button>
                 <button
                   type="button"
                   className={p2.primary}
-                  disabled={busy || plan.length === 0 || blocked || dirtyWorktree || !validPlan}
+                  disabled={busy || plan.length === 0 || blocked || dirtyWorktree || !validPlan || emptySelection}
                   onClick={() => setConfirmOpen(true)}
                 >
-                  {t('ops.rebase.start')}
+                  {t(selectedCommits ? 'ops.rebase.cherryPickStart' : 'ops.rebase.start')}
                 </button>
               </div>
             </>
@@ -496,14 +508,14 @@ function RebaseWorkspace({
 
       <ConfirmBar
         open={confirmOpen && validPlan && !blocked && !dirtyWorktree}
-        title={t('ops.rebase.confirmTitle')}
-        consequence={t('ops.rebase.consequence', {
+        title={t(selectedCommits ? 'ops.rebase.cherryPickStart' : 'ops.rebase.confirmTitle')}
+        consequence={t(selectedCommits ? 'ops.rebase.cherryPickConsequence' : 'ops.rebase.consequence', {
           count: formatNumber(plan.length),
           head,
           upstream,
         })}
-        irreversible
-        confirmLabel={t('ops.rebase.start')}
+        irreversible={!selectedCommits}
+        confirmLabel={t(selectedCommits ? 'ops.rebase.cherryPickStart' : 'ops.rebase.start')}
         busy={busy}
         onCancel={() => setConfirmOpen(false)}
         onConfirm={() => {

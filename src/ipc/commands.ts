@@ -611,6 +611,22 @@ export function operationCancel(operationId: string): Promise<boolean> {
   return call<boolean>('operation_cancel', { request: { operationId } })
 }
 
+type ReviewedHistoryRequest = {
+  repoId: string
+  branch: string
+  head: string
+  otherRef: string
+  otherSha: string
+}
+
+export function historySquashMerge(request: ReviewedHistoryRequest) {
+  return call<MutationResult<HistoryOutcome>>('history_squash_merge', { request })
+}
+
+export function historyRebaseRange(request: ReviewedHistoryRequest & { selected: string[]; base: string }) {
+  return call<MutationResult<HistoryOutcome>>('history_rebase_range', { request })
+}
+
 export function historyMerge(input: {
   repoId: string
   target: string
@@ -1317,6 +1333,7 @@ export function rebaseInteractive(input: {
   repoId: string
   upstream: string
   steps: RebaseStep[]
+  selected?: string[]
 }): Promise<MutationResult<HistoryOutcome>> {
   return call<MutationResult<HistoryOutcome>>('history_rebase_interactive', {
     request: input,
