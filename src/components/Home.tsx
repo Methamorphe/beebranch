@@ -283,6 +283,9 @@ export function Home({
           <button type="button" onClick={() => onSelect('github')}>
             {t('shell.home.connectGithub')}
           </button>
+          <button type="button" onClick={() => onSelect('azure')}>
+            {t('shell.home.connectAzure')}
+          </button>
         </span>
       </footer>
     </div>

@@ -5,10 +5,11 @@ import { presentError, type PresentedError } from '../ipc/client'
 import { recoveryFor } from '../lib/errorRecovery'
 import { ErrorNotice } from './ui/ErrorNotice'
 import { useToasts, type ToastInput } from './ui/Toasts'
-import { seedCommitDraft, useCommitDraft } from '../lib/commitDraft'
+import { seedCommitDraft, readRecentCommitMessages, rememberCommitMessage, useCommitDraft } from '../lib/commitDraft'
 import { useI18n, type I18n } from '../i18n'
-import { SUBJECT_LIMIT, subjectRemaining } from '../lib/commitMessage'
+import { COMMIT_TYPES, SUBJECT_LIMIT, applyCommitType, subjectRemaining } from '../lib/commitMessage'
 import type { CommitConfigView, OperationProgress, StatusReport } from '../types/git'
+import { ActionMenu } from './ActionMenu'
 import { ToolbarIcon } from './ToolbarIcon'
 import shared from './p1.module.css'
 import styles from './CommitPanel.module.css'
@@ -85,6 +86,20 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
   const [busy, setBusy] = useState(false)
   const [hookLog, setHookLog] = useState<string[]>([])
   const hooking = useRef(false)
+  const editorRef = useRef<HTMLTextAreaElement>(null)
+  const [recentState, setRecentState] = useState(() => ({ repoId, items: readRecentCommitMessages(repoId) }))
+  const recent = recentState.repoId === repoId ? recentState.items : readRecentCommitMessages(repoId)
+  /** Replace the message from a helper, then hand the caret back to the editor. */
+  const insertMessage = (next: string, caret = next.length) => {
+    if (amendDraft && amend) setAmendDraft({ ...amendDraft, message: next })
+    else setMessage(next)
+    window.requestAnimationFrame(() => {
+      const editor = editorRef.current
+      if (!editor) return
+      editor.focus()
+      editor.setSelectionRange(caret, caret)
+    })
+  }
 
   // Git executes the hooks itself: the backend announces them and streams their
   // output while the commit runs. The listener stays mounted so the first lines
@@ -202,6 +217,10 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
       setHookLog([])
       if (!amend) setMessage(template?.effective ?? '')
       setAmendDraft(null)
+      if (!(amend && keepMessage)) {
+        rememberCommitMessage(repoId, message)
+        setRecentState({ repoId, items: readRecentCommitMessages(repoId) })
+      }
       setAmend(false)
       setKeepMessage(false)
       setAllowEmpty(false)
@@ -232,6 +251,7 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
         <section className={shared.card}>
           {embedded ? null : <h2>{t('commit.panel.title')}</h2>}
           <textarea
+            ref={editorRef}
             className={shared.textarea}
             value={message}
             disabled={amend && !editingAmend}
@@ -249,11 +269,33 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
             aria-label={t('commit.panel.messageAria')}
             spellCheck
           />
+          <div className={styles.messageTools}>
+          <ActionMenu label={t('commit.panel.typeMenu')} triggerContent={<>{t('commit.panel.typeTrigger')}</>} triggerClassName={styles.helperMenu} disabled={busy}>
+            {COMMIT_TYPES.map((type) => (
+              <button key={type} type="button" role="menuitem" onClick={() => {
+                const next = applyCommitType(message, type)
+                const newline = next.indexOf('\n')
+                insertMessage(next, newline === -1 ? next.length : newline)
+              }}>
+                <code>{type}</code> {t(`commit.panel.type.${type}`)}
+              </button>
+            ))}
+          </ActionMenu>
+          {recent.length > 0 ? (
+            <ActionMenu label={t('commit.panel.recentMenu')} triggerContent={<>{t('commit.panel.recentTrigger')}</>} triggerClassName={styles.helperMenu} menuClassName={styles.recentMenu} disabled={busy}>
+              {recent.map((item) => (
+                <button key={item} type="button" role="menuitem" title={item} onClick={() => insertMessage(item)}>
+                  {item.split('\n')[0]}
+                </button>
+              ))}
+            </ActionMenu>
+          ) : null}
           <p className={`${shared.counter} ${remaining < 0 ? shared.counterOver : ''}`} data-role="commit-subject-counter" data-over={remaining < 0 ? '' : undefined}>
             {remaining >= 0
               ? plural('commit.panel.subjectRemaining.one', 'commit.panel.subjectRemaining.other', remaining, { limit: SUBJECT_LIMIT })
               : plural('commit.panel.subjectOver.one', 'commit.panel.subjectOver.other', -remaining, { limit: SUBJECT_LIMIT })}
           </p>
+          </div>
           <details className={styles.options}><summary><ToolbarIcon name="chevron" size={12} /><span>{t('commit.panel.options')}{amend ? ` · ${t('commit.panel.optionsAmend')}` : ''}{allowEmpty ? ` · ${t('commit.panel.optionsEmpty')}` : ''}</span></summary><div className={shared.row}>
             <label className={shared.checkbox}>
               <input

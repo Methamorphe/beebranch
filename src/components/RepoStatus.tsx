@@ -484,6 +484,10 @@ export function RepoStatus({
     clear: () => undefined,
     hasSelection: () => false,
   })
+  /** Space / Enter on a file row: refreshed every render, read by the window listener. */
+  const stageKeyRef = useRef<(row: (typeof navRows)[number]) => boolean>(() => false)
+  /** Row to focus once the list has refreshed after a keyboard stage. */
+  const pendingFocusRef = useRef<{ from: string; to: string; until: number } | null>(null)
 
   const select = (entry: StatusEntry, staged: boolean) => {
     navCursorRef.current = `${staged ? 'index' : 'worktree'}:${entry.path}`
@@ -518,6 +522,20 @@ export function RepoStatus({
       select(row.entry, row.staged)
     }
   }
+
+  // After a keyboard stage, hand the focus to the neighbour picked beforehand.
+  useEffect(() => {
+    const pending = pendingFocusRef.current
+    if (!pending) return
+    // Expired, or the file is still listed here (partially staged): leave the focus alone.
+    if (Date.now() > pending.until || navRows.some((item) => item.key === pending.from)) {
+      if (Date.now() > pending.until) pendingFocusRef.current = null
+      return
+    }
+    pendingFocusRef.current = null
+    const row = navRows.find((item) => item.key === pending.to)
+    if (row) focusNavRow(row)
+  }, [navRows])
 
   const navIndexOf = (target: EventTarget | null) => {
     const rows = navRowsRef.current
@@ -620,6 +638,15 @@ export function RepoStatus({
         }
         return
       }
+      if ((event.key === ' ' || event.key === 'Enter') && !inFilter && !event.shiftKey && !event.repeat
+        && event.target instanceof HTMLElement && event.target.matches('[data-nav-focus]')) {
+        const row = rows[navIndexOf(event.target)]
+        if (row?.kind === 'file' && stageKeyRef.current(row)) {
+          event.preventDefault()
+          event.stopPropagation()
+        }
+        return
+      }
       if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !inFilter) {
         const row = rows[navIndexOf(event.target)]
         if (row?.kind !== 'dir') {
@@ -682,6 +709,7 @@ export function RepoStatus({
       ),
     )
     if (ok) followAfterMove(entry, false, follow)
+    return ok
   }
 
   const unstage = async (entry: StatusEntry) => {
@@ -694,6 +722,7 @@ export function RepoStatus({
       ),
     )
     if (ok) followAfterMove(entry, true, follow)
+    return ok
   }
 
   const requestDiscard = async (selected: StatusEntry[]) => {
@@ -1128,6 +1157,32 @@ export function RepoStatus({
     clear: () => setSelectedKeys(new Set()),
     hasSelection: () => selectedKeys.size > 0,
   }
+  stageKeyRef.current = (row) => {
+    if (row.kind !== 'file' || busy || row.entry.kind === 'ignored' || row.entry.kind === 'unmerged') {
+      return false
+    }
+    // A selection that contains the focused row moves as a whole, like the
+    // context menu; otherwise only the focused file changes side.
+    if (selectedKeys.has(row.key)) {
+      if (selectedEntries.some((item) => !item.staged)) void bulkStage()
+      if (selectedEntries.some((item) => item.staged)) void bulkUnstage()
+      return true
+    }
+    // Keep the keyboard in the same list: the next file of the group takes the
+    // focus once the moved row has left it.
+    const rows = navRows
+    const index = rows.findIndex((item) => item.key === row.key)
+    const sameGroup = (item: (typeof navRows)[number] | undefined) =>
+      item?.kind === 'file' && item.staged === row.staged ? item : undefined
+    let neighbour: (typeof navRows)[number] | undefined
+    for (let next = index + 1; next < rows.length && !neighbour; next += 1) neighbour = sameGroup(rows[next])
+    for (let previous = index - 1; previous >= 0 && !neighbour; previous -= 1) neighbour = sameGroup(rows[previous])
+    pendingFocusRef.current = neighbour ? { from: row.key, to: neighbour.key, until: Date.now() + 3000 } : null
+    void (row.staged ? unstage(row.entry) : stage(row.entry)).then((ok) => {
+      if (!ok) pendingFocusRef.current = null
+    })
+    return true
+  }
   const modifierLabel = IS_MAC ? '⌘' : 'Ctrl'
   const bulkStage = async () => {
     const targets = selectedEntries.filter((item) => !item.staged)
@@ -1338,7 +1393,7 @@ export function RepoStatus({
             selectionAnchor.current = selectionKey
             select(entry, staged)
           }}>
-          {fileView === 'tree' ? <span className={styles.filename}>{name}</span> : <><span className={styles.folder}>{directory}</span><span className={styles.filename}>{name}</span></>}
+          {fileView === 'tree' ? <span className={styles.filename}>{name}</span> : <><span className={styles.folder}><bdi>{directory}</bdi></span><span className={styles.filename}>{name}</span></>}
         </button>
         {entry.kind === 'unmerged' ? <button type="button" className={styles.stage} onClick={() => onNavigate('conflicts')}>{t('status.row.resolve')}</button> : entry.kind !== 'ignored' ? <button type="button" className={`${styles.stage} ${styles.rowTool}`} disabled={busy} title={staged ? t('status.row.unstageTitle') : t('status.row.stageTitle')} aria-label={staged ? t('status.row.unstageAria', { path: entry.path }) : t('status.row.stageAria', { path: entry.path })} onClick={() => void (staged ? unstage(entry) : stage(entry))}>{staged ? '−' : '+'}</button> : null}
         <ActionMenu label={t('status.row.actionsAria', { path: entry.path })} triggerClassName={styles.rowTool}>

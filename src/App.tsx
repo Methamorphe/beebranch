@@ -48,6 +48,7 @@ import {
   repoOpen,
   repoRefresh,
   redoApply,
+  stashCreate,
   stashList,
   syncFetchAll,
   syncPush,
@@ -174,6 +175,7 @@ export default function App() {
   const [worktreeRequest, setWorktreeRequest] = useState(0)
   const [branchRequest, setBranchRequest] = useState(0)
   const [findRequest, setFindRequest] = useState(0)
+  const [headRequest, setHeadRequest] = useState(0)
   const [historyRequest, setHistoryRequest] = useState<Parameters<typeof Workbench>[0]['historyRequest']>(null)
   /** Bumped when a repository tab must show the history, not a leftover tool. */
   const [graphFocus, setGraphFocus] = useState(0)
@@ -1605,6 +1607,7 @@ export default function App() {
         id: 'action-fetch',
         label: t('shell.palette.fetch'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.fetch),
         available: Boolean(repoId),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.repo'),
@@ -1635,6 +1638,7 @@ export default function App() {
         id: 'action-pull',
         label: t('shell.palette.pull'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.pull),
         available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
@@ -1661,6 +1665,7 @@ export default function App() {
         id: 'action-push',
         label: t('shell.palette.push'),
         group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.push),
         available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
@@ -1692,6 +1697,37 @@ export default function App() {
             }
             setError(presentError(cause))
           })
+        },
+      },
+      {
+        id: 'action-go-to-head',
+        label: t('shell.palette.goToHead'),
+        group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.goToHead),
+        available: Boolean(repoId && repo?.state.head && repo.state.head.kind !== 'unborn'),
+        contextual: graphContext,
+        unavailableReason: t('shell.palette.unavailable.repo'),
+        run: () => {
+          if (!repoId || navigationGuard.current?.() === false) return
+          setLauncherOpen(false)
+          setView('graph')
+          setHeadRequest((value) => value + 1)
+        },
+      },
+      {
+        id: 'action-stash',
+        label: t('shell.palette.stash'),
+        group: t('shell.palette.group.git'),
+        shortcut: displayShortcut(shortcuts.stash),
+        available: Boolean(repoId && !repo?.state.operation),
+        contextual: graphContext,
+        unavailableReason: t('shell.palette.unavailable.repo'),
+        run: () => {
+          if (repoId) {
+            void stashCreate({ repoId, includeUntracked: true })
+              .then(() => refresh())
+              .catch((cause) => setError(presentError(cause)))
+          }
         },
       },
       {
@@ -1795,6 +1831,11 @@ export default function App() {
 
   useZoom()
 
+  const runCommand = (id: string) => {
+    const command = commands.find((item) => item.id === id)
+    if (command && command.available !== false) command.run()
+  }
+
   useShortcuts({
     palette: () => setPaletteOpen(true),
     settings: () => {
@@ -1814,6 +1855,12 @@ export default function App() {
     workspaces: () => setWorkspaceMenuOpen(true),
     undo: () => void performUndo('undo'),
     redo: () => void performUndo('redo'),
+    // Same paths as the palette, so availability and confirmations match.
+    fetch: () => runCommand('action-fetch'),
+    pull: () => runCommand('action-pull'),
+    push: () => runCommand('action-push'),
+    stash: () => runCommand('action-stash'),
+    goToHead: () => runCommand('action-go-to-head'),
     close: () => {
       setPaletteOpen(false)
     },
@@ -2003,6 +2050,7 @@ export default function App() {
                 worktreeRequest={worktreeRequest}
                 branchRequest={branchRequest}
                 findRequest={findRequest}
+                headRequest={headRequest}
                 historyRequest={historyRequest}
                 graphFocus={graphFocus}
                 diffRequest={diffRequest}
