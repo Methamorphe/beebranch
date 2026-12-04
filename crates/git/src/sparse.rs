@@ -142,6 +142,14 @@ pub fn set(runner: &GitRunner, worktree: &Path, paths: &[String]) -> Result<Spar
         )
         .with_detail(change.collisions.join("\n")));
     }
+    // Git's sparse update consults the stat cache and can leave an unchanged
+    // file visible after its original bytes were written back. Refresh only
+    // index metadata. A visible dirty file may make refresh exit non-zero.
+    runner.run(
+        &CommandSpec::new(GitSubcommand::Add, worktree)
+            .arg("--refresh")
+            .path("."),
+    )?;
     let mut rules = String::from("/*\n!/*/\n");
     for path in paths {
         rules.push('/');
