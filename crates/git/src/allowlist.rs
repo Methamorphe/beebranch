@@ -472,6 +472,7 @@ impl GitSubcommand {
             Self::Add => {
                 const {
                     &[
+                        flag("--refresh"),
                         flag("-A"),
                         flag("--all"),
                         flag("-u"),

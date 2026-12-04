@@ -320,6 +320,7 @@ pub struct InteractiveRebaseRequest {
     pub repo_id: String,
     pub upstream: String,
     pub steps: Vec<history::RebaseStep>,
+    pub selected: Option<Vec<String>>,
 }
 
 #[tauri::command]
@@ -330,22 +331,126 @@ pub async fn history_rebase_interactive(
     let session = state.session(&request.repo_id)?;
     let store = state.store.clone();
     let upstream = request.upstream.clone();
-    run_undoable_mutation(
-        session,
-        store,
-        history_meta(
+    let (kind, label) = match &request.selected {
+        Some(selected) => (
+            "history.cherryPickInteractive",
+            format!("cherry-pick de {} commits", selected.len()),
+        ),
+        None => (
             "rebase.interactive",
             format!("rebase interactif sur {upstream}"),
         ),
+    };
+    run_undoable_mutation(
+        session,
+        store,
+        history_meta(kind, label.clone()),
         move |runner, discovery| {
             let worktree = discovery.worktree()?;
-            let outcome = history::rebase_interactive(runner, worktree, &upstream, &request.steps)?;
-            let builder = history_builder(
-                "rebase.interactive",
-                format!("rebase interactif sur {upstream}"),
-                &outcome,
-                RestoreMode::Hard,
-            );
+            let outcome = match &request.selected {
+                Some(selected) => history::cherry_pick_interactive(
+                    runner,
+                    worktree,
+                    &upstream,
+                    selected,
+                    &request.steps,
+                )?,
+                None => history::rebase_interactive(runner, worktree, &upstream, &request.steps)?,
+            };
+            let builder = history_builder(kind, label, &outcome, RestoreMode::Hard);
+            Ok((outcome, history_areas(), builder))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewedHistoryRequest {
+    pub repo_id: String,
+    pub branch: String,
+    pub head: String,
+    pub other_ref: String,
+    pub other_sha: String,
+    pub selected: Option<Vec<String>>,
+    pub base: Option<String>,
+}
+
+fn verify_history_tips(
+    runner: &beebranch_git::GitRunner,
+    worktree: &std::path::Path,
+    request: &ReviewedHistoryRequest,
+) -> Result<(), AppError> {
+    let status = beebranch_git::status::read_status(runner, worktree, Some(0))?;
+    beebranch_git::log::validate_revision(&request.other_ref)?;
+    let other = runner
+        .run(
+            &beebranch_git::CommandSpec::new(beebranch_git::GitSubcommand::RevParse, worktree)
+                .args(["--verify", request.other_ref.as_str()]),
+        )?
+        .ensure_success()?;
+    if status.branch.head.as_deref() != Some(&request.branch)
+        || status.branch.oid.as_deref() != Some(&request.head)
+        || other.stdout.text_lossy().trim() != request.other_sha
+    {
+        return Err(AppError::new(
+            "history.preview_outdated",
+            beebranch_core::ErrorCategory::GitState,
+            "Les branches ont changé depuis l’aperçu.",
+        ));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn history_squash_merge(
+    state: State<'_, AppState>,
+    request: ReviewedHistoryRequest,
+) -> Result<MutationResult<HistoryOutcome>, AppError> {
+    let session = state.session(&request.repo_id)?;
+    let label = format!("fusion squash de {}", request.other_ref);
+    run_undoable_mutation(
+        session,
+        state.store.clone(),
+        history_meta("merge.squash", label.clone()),
+        move |runner, discovery| {
+            let worktree = discovery.worktree()?;
+            verify_history_tips(runner, worktree, &request)?;
+            let outcome = history::squash_merge(runner, worktree, &request.other_sha)?;
+            let builder: crate::commands::util::UndoBuilder = Box::new(move |_, _| UndoDraft {
+                kind: "merge.squash".to_owned(),
+                label,
+                undo: ReversibleAction::AbortSquash { head: request.head },
+                redo: None,
+            });
+            Ok((outcome, history_areas(), builder))
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub async fn history_rebase_range(
+    state: State<'_, AppState>,
+    request: ReviewedHistoryRequest,
+) -> Result<MutationResult<HistoryOutcome>, AppError> {
+    let session = state.session(&request.repo_id)?;
+    let label = format!("rebase sur {}", request.other_ref);
+    run_undoable_mutation(
+        session,
+        state.store.clone(),
+        history_meta("rebase.range", label.clone()),
+        move |runner, discovery| {
+            let worktree = discovery.worktree()?;
+            verify_history_tips(runner, worktree, &request)?;
+            let base = request
+                .base
+                .as_deref()
+                .ok_or_else(|| AppError::invalid_input("Base de la plage requise."))?;
+            let selected = request.selected.as_deref().unwrap_or_default();
+            let outcome =
+                history::rebase_range(runner, worktree, base, &request.other_sha, selected)?;
+            let builder = history_builder("rebase.range", label, &outcome, RestoreMode::Hard);
             Ok((outcome, history_areas(), builder))
         },
     )

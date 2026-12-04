@@ -1,6 +1,9 @@
 const messages = {
   'ops.submodule.update': 'Mettre à jour',
   // Rebase interactif
+  'ops.rebase.cherryPickStart': 'Appliquer les commits sélectionnés',
+  'ops.rebase.cherryPickTarget': 'Branche cible : {head}',
+  'ops.rebase.cherryPickConsequence': 'Appliquer {count} commits sur {head} dans l’ordre choisi.',
   'ops.rebase.action.pick': 'Pick',
   'ops.rebase.action.reword': 'Reword',
   'ops.rebase.action.squash': 'Squash',

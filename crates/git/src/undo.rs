@@ -184,9 +184,9 @@ impl Guard {
                 head: true,
                 ..Self::default()
             },
-            ReversibleAction::AbortOperation { .. } | ReversibleAction::ApplyStash { .. } => {
-                Self::FULL
-            }
+            ReversibleAction::AbortOperation { .. }
+            | ReversibleAction::AbortSquash { .. }
+            | ReversibleAction::ApplyStash { .. } => Self::FULL,
             ReversibleAction::DiscardPatch { .. }
             | ReversibleAction::UpdateRef { .. }
             | ReversibleAction::CreateRef { .. }
@@ -591,6 +591,9 @@ pub enum ReversibleAction {
     Sequence {
         actions: Vec<ReversibleAction>,
     },
+    AbortSquash {
+        head: String,
+    },
     DiscardPatch {
         encoded: String,
         reverse: bool,
@@ -749,6 +752,31 @@ pub fn apply(
                 apply(runner, discovery, part, on_step)?;
             }
             Ok(())
+        }
+        ReversibleAction::AbortSquash { head } => {
+            // Refresh stat-only changes before reset. Unmerged entries can
+            // make refresh fail and are deliberately left for reset --merge.
+            let step = "refresh-squash-index";
+            let command = "git add --refresh";
+            on_step(&RestoreStep {
+                step: step.to_owned(),
+                command: command.to_owned(),
+                sha: None,
+            })
+            .map_err(|error| failure(step, command, None, error))?;
+            runner
+                .run(&CommandSpec::new(GitSubcommand::Add, worktree).arg("--refresh"))
+                .map_err(|error| failure(step, command, None, error.into()))?;
+            exec(
+                runner,
+                CommandSpec::new(GitSubcommand::Reset, worktree)
+                    .arg("--merge")
+                    .arg(head),
+                "abort-squash",
+                "git reset --merge".to_owned(),
+                Some(head.clone()),
+                on_step,
+            )
         }
         ReversibleAction::DiscardPatch {
             encoded,

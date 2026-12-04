@@ -22,6 +22,8 @@ import {
   commitGet,
   diffGet,
   fileContentGet,
+  historyRebaseRange,
+  historySquashMerge,
   historyCherryPick,
   historyReset,
   historyRevert,
@@ -167,6 +169,7 @@ import { RecoveryPanel } from './RecoveryPanel'
 import { RepoStatus } from './RepoStatus'
 import { SearchPanel } from './SearchPanel'
 import { preparePull } from '../lib/reviewedPull'
+import { ConflictTargetStatus } from './ConflictTargetStatus'
 import { SquashDialog } from './SquashDialog'
 import { SyncPanel } from './SyncPanel'
 import { AutoFetchPrompt } from './AutoFetchPrompt'
@@ -426,6 +429,8 @@ export function Workbench({
   const [stashBusy, setStashBusy] = useState(false)
   const stashPending = useRef(false)
   const [stashEntries, setStashEntries] = useState<StashEntry[]>([])
+  const [rangeRequest, setRangeRequest] = useState<{ selected: string[]; head: string; branch: string; base: string; target: string } | null>(null)
+  const [cherrySelection, setCherrySelection] = useState<CommitSummary[] | undefined>()
   const [historyTool, setHistoryTool] = useState<'stash' | 'rebase' | 'conflicts' | null>(null)
   const [terminalHeight, setTerminalHeight] = useState(220)
   /** Unsaved conflict draft or rebase plan owned by the lower dock. */
@@ -2083,6 +2088,7 @@ export function Workbench({
     setLocalDiff(null)
     setComparePath(null)
     if (kind === 'rebase') setRebaseBase(base)
+    setCherrySelection(undefined)
     setHistoryTool(kind)
     setToolDirty(false)
     return true
@@ -2105,6 +2111,7 @@ export function Workbench({
   const operationBlocked = Boolean(repo.state.operation || repo.state.conflicts.files.length)
   const rebaseBlocked = operationBlocked || hasChanges || repo.state.head?.kind !== 'branch'
   const graphControls = <div className={styles.graphControls}>
+    <ConflictTargetStatus repoId={repoId} head={refs?.head?.oid} refs={refs?.entries ?? []} />
     <ActionMenu
       label={t('workbench.history.actions')}
       triggerContent={<>{t('workbench.history.gitMenu')}</>}
@@ -2167,7 +2174,7 @@ export function Workbench({
     </ActionMenu>
   </div>
   const toolTitle = historyTool === 'rebase'
-    ? t('workbench.history.rebase')
+    ? t(cherrySelection ? 'ops.rebase.cherryPickStart' : 'workbench.history.rebase')
     : historyTool === 'stash'
       ? t('workbench.history.stash')
       : t('workbench.history.operation')
@@ -2265,6 +2272,50 @@ export function Workbench({
 
   const currentBranch = repo.state.head?.kind === 'branch' ? repo.state.head.name : null
   const currentBranchEntry = branches.find((entry) => entry.isHead) ?? null
+  const historyTargets = (refs?.entries ?? []).filter((entry) =>
+    (entry.kind === 'branch' || entry.kind === 'remoteBranch') && !entry.isHead && !entry.symref)
+  const rangeTarget = historyTargets.find((entry) => entry.fullName === rangeRequest?.target)
+  const prepareRange = () => {
+    const head = refs?.head?.oid
+    if (!head || !currentBranch || picked.length === 0) return
+    const chosen = new Set(picked)
+    const commits = new Map(graph.commits.map((commit) => [commit.sha, commit]))
+    let base = head
+    for (const _ of picked) {
+      const commit = commits.get(base)
+      if (!commit || commit.parents.length !== 1 || !chosen.delete(base)) {
+        setActionError(t('workbench.range.invalid'))
+        return
+      }
+      base = commit.parents[0]
+    }
+    setRangeRequest({ selected: [...picked], head, branch: currentBranch, base, target: historyTargets[0]?.fullName ?? '' })
+  }
+  const squashIntoCurrent = async (entry: RefEntry) => {
+    const head = refs?.head?.oid
+    if (!head || !currentBranch || rebaseBlocked) return
+    const confirmed = await confirmOperation({
+      title: t('workbench.squashMerge.title', { source: entry.name, target: currentBranch }),
+      operation: { kind: 'merge', source: entry.fullName, target: currentBranch },
+      confirmLabel: t('workbench.squashMerge.action'),
+    })
+    if (!confirmed) return
+    setActionError(null)
+    try {
+      const { data } = await historySquashMerge({
+        repoId, head, branch: currentBranch, otherRef: entry.fullName, otherSha: entry.targetOid,
+      })
+      onMutated()
+      if (data.conflicted) {
+        openHistoryTool('conflicts')
+      } else {
+        openWorktree()
+        setActionNotice(t('workbench.squashMerge.prepared'))
+      }
+    } catch (cause) {
+      setActionError(presentError(cause))
+    }
+  }
 
   /** Local and remote branches pointing at a commit, for the checkout panel. */
   const refsAtCommit = (sha: string) =>
@@ -2506,28 +2557,22 @@ export function Workbench({
             <button
               type="button"
               className={shared.primary}
-              disabled={picked.length === 0}
+              disabled={picked.length === 0 || rebaseBlocked}
               onClick={() => {
-                const shas = [...picked]
+                const sha = refs?.head?.oid
+                if (!sha || !discardDockDraft()) return
+                const commits = graph.commits.filter((commit) => picked.includes(commit.sha)).reverse()
+                if (commits.length !== picked.length || !openHistoryTool('rebase', sha)) return
+                setCherrySelection(commits)
                 setPicked([])
-                void confirmOperation({
-                  title: plural(
-                    'workbench.operationPreview.title.cherryPick.one',
-                    'workbench.operationPreview.title.cherryPick.other',
-                    shas.length,
-                    { count: shas.length },
-                  ),
-                  confirmLabel: t('workbench.operationPreview.action.cherryPick'),
-                  operation: { kind: 'cherryPick', shas },
-                }).then((confirmed) => {
-                  if (!confirmed) return
-                  void runAction(t('workbench.notice.cherryPickDone'), () =>
-                    historyCherryPick(repoId, shas),
-                  )
-                })
               }}
             >
               {t('workbench.action.cherryPick')}
+            </button>
+            <button type="button" className={shared.secondary}
+              disabled={rebaseBlocked || historyTargets.length === 0}
+              onClick={prepareRange}>
+              {t('workbench.range.action')}
             </button>
             <button
               type="button"
@@ -2778,7 +2823,7 @@ export function Workbench({
             </div>
             <div className={styles.toolBody}>
               {centerTool ?? (historyTool === 'rebase' ? <RebasePanel key={rebaseBase} repoId={repoId} generation={generation}
-                state={repo.state} initialUpstream={rebaseBase} onMutated={onMutated} onDirtyChange={setToolDirty}
+                state={repo.state} initialUpstream={rebaseBase} currentHeadSha={refs?.head?.oid} selectedCommits={cherrySelection} onMutated={onMutated} onDirtyChange={setToolDirty}
                 onAmendHead={(sha) => setAmendTarget({ sha, subject: '' })}
                 onNavigateConflicts={() => openHistoryTool('conflicts')} /> :
               historyTool === 'conflicts' ? <ConflictsPanel repoId={repoId} generation={generation} state={repo.state}
@@ -3410,6 +3455,13 @@ export function Workbench({
             currentBranchEntry ? (
               <>
                 {separator('integrate')}
+                {action('squash-into-current', 'mrs', t('workbench.squashMerge.title', {
+                  source: refMenu.entry.name, target: currentBranchEntry.name,
+                }), () => {
+                  const entry = refMenu.entry
+                  setRefMenu(null)
+                  void squashIntoCurrent(entry)
+                }, { disabled: rebaseBlocked })}
                 {action(
                   'fast-forward',
                   'sync',
@@ -3457,6 +3509,13 @@ export function Workbench({
             {refMenu.entry.kind === 'remoteBranch' && !refMenu.entry.symref && currentBranchEntry ? (
               <>
                 {separator('integrate-remote')}
+                {action('squash-from-remote', 'mrs', t('workbench.squashMerge.title', {
+                  source: refMenu.entry.name, target: currentBranchEntry.name,
+                }), () => {
+                  const entry = refMenu.entry
+                  setRefMenu(null)
+                  void squashIntoCurrent(entry)
+                }, { disabled: rebaseBlocked })}
                 {action(
                   'merge-from-remote',
                   'mrs',
@@ -3791,6 +3850,45 @@ export function Workbench({
         onCancel={() => setMergeRemoteRequest(null)}
         onConfirm={(name) => void confirmMergeRemote(name)}
       />
+      <ConfirmBar
+        open={rangeRequest !== null}
+        title={t('workbench.range.action')}
+        consequence={t('workbench.range.summary', {
+          count: rangeRequest?.selected.length ?? 0,
+          head: rangeRequest?.head.slice(0, 10) ?? '',
+          base: rangeRequest?.base.slice(0, 10) ?? '',
+        })}
+        confirmLabel={t('workbench.range.action')}
+        confirmDisabled={!rangeTarget || rebaseBlocked}
+        onCancel={() => setRangeRequest(null)}
+        onConfirm={() => {
+          if (!rangeRequest || !rangeTarget) return
+          const { selected, base, head, branch } = rangeRequest
+          setRangeRequest(null)
+          setActionError(null)
+          void historyRebaseRange({
+            repoId, selected, base, head, branch,
+            otherRef: rangeTarget.fullName, otherSha: rangeTarget.targetOid,
+          }).then(({ data }) => {
+            setPicked([])
+            onMutated()
+            if (data.conflicted) openHistoryTool('conflicts')
+            else setActionNotice(t('ops.rebase.notice.done'))
+          }).catch((cause) => setActionError(presentError(cause)))
+        }}
+      >
+        <label>
+          {t('workbench.range.target')}
+          <select value={rangeRequest?.target ?? ''} onChange={(event) => {
+            const target = event.target.value
+            setRangeRequest((current) => current ? { ...current, target } : current)
+          }}>
+            {historyTargets.map((entry) => <option key={entry.fullName} value={entry.fullName}>
+              {entry.name} · {entry.targetOid.slice(0, 10)}
+            </option>)}
+          </select>
+        </label>
+      </ConfirmBar>
       <ConfirmBar
         open={stashName !== null}
         title={t('workbench.stashName.title')}
