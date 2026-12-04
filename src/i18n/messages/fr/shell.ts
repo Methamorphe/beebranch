@@ -47,7 +47,7 @@ const messages = {
   'shell.palette.newBranch': 'Nouvelle branche…',
   'shell.palette.findInGraph': 'Rechercher dans le graphe…',
   'shell.palette.rebase': 'Rebase interactif…',
-  'shell.palette.fetch': 'Fetch origin',
+  'shell.palette.fetch': 'Fetch',
   'shell.palette.fetchAll': 'Fetch tous les remotes',
   'shell.palette.pull': 'Pull la branche courante',
   'shell.palette.push': 'Push la branche courante',
@@ -131,6 +131,10 @@ const messages = {
   'shell.workspace.opened.other': 'Workspace « {name} » : {count} dépôt(s) ouvert(s).{note}',
   'shell.workspace.empty': 'Workspace « {name} » : aucun dépôt ouvert.{note}',
   'shell.workspace.unavailable': 'Dépôt(s) indisponible(s) : {list}.',
+  'shell.workspace.unavailableHint':
+    'Ils restent dans le workspace. Retirez-les si le dossier n’existe plus.',
+  'shell.workspace.dropUnavailable': 'Retirer du workspace',
+  'shell.workspace.droppedUnavailable': 'Dépôt(s) indisponible(s) retiré(s) du workspace.',
   'shell.dialog.cloneDestination': 'Choisir le dossier parent du dépôt',
   'shell.dialog.initParent': 'Choisir le dossier parent',
   'shell.dialog.openRepo': 'Ouvrir un dépôt Git',
@@ -194,7 +198,7 @@ const messages = {
   'shell.repoBar.branchCaption': 'branche',
   'shell.repoBar.openAnotherRepo': 'Ouvrir un autre dépôt…',
   'shell.repoBar.gitActions': 'Actions Git',
-  'shell.repoBar.fetchTitle': 'Récupérer les références distantes',
+  'shell.repoBar.fetchTitle': 'Récupérer toutes les remotes',
   'shell.repoBar.pullTitle': 'Récupérer et intégrer les commits de la branche distante',
   'shell.repoBar.pushTitle': 'Envoyer les commits de la branche courante',
   'shell.repoBar.publishTitle':

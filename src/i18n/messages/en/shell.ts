@@ -47,7 +47,7 @@ const messages = {
   'shell.palette.newBranch': 'New branch…',
   'shell.palette.findInGraph': 'Find in graph…',
   'shell.palette.rebase': 'Interactive rebase…',
-  'shell.palette.fetch': 'Fetch origin',
+  'shell.palette.fetch': 'Fetch',
   'shell.palette.fetchAll': 'Fetch every remote',
   'shell.palette.pull': 'Pull the current branch',
   'shell.palette.push': 'Push the current branch',
@@ -131,6 +131,10 @@ const messages = {
   'shell.workspace.opened.other': 'Workspace “{name}”: {count} repositories opened.{note}',
   'shell.workspace.empty': 'Workspace “{name}”: no repository opened.{note}',
   'shell.workspace.unavailable': 'Unavailable repositories: {list}.',
+  'shell.workspace.unavailableHint':
+    'They stay in the workspace. Remove them if the folders are gone.',
+  'shell.workspace.dropUnavailable': 'Remove from workspace',
+  'shell.workspace.droppedUnavailable': 'Unavailable repositories removed from the workspace.',
   'shell.dialog.cloneDestination': 'Choose the repository parent folder',
   'shell.dialog.initParent': 'Choose the parent folder',
   'shell.dialog.openRepo': 'Open a Git repository',
@@ -194,7 +198,7 @@ const messages = {
   'shell.repoBar.branchCaption': 'branch',
   'shell.repoBar.openAnotherRepo': 'Open another repository…',
   'shell.repoBar.gitActions': 'Git actions',
-  'shell.repoBar.fetchTitle': 'Fetch the remote references',
+  'shell.repoBar.fetchTitle': 'Fetch every remote',
   'shell.repoBar.pullTitle': 'Fetch and integrate the commits of the remote branch',
   'shell.repoBar.pushTitle': 'Send the commits of the current branch',
   'shell.repoBar.publishTitle':

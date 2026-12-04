@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { RepoView, StashEntry, UndoEntry } from '../types/git'
 import { errorMessage, presentError } from '../ipc/client'
-import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetch, syncPull, syncPush } from '../ipc/commands'
+import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetchAll, syncPull, syncPush } from '../ipc/commands'
 import { checkoutStashMessage } from '../lib/checkoutStash'
 import { pullNotice } from '../lib/syncNotice'
 import { undoButtonLabel } from '../lib/undoLabel'
@@ -213,7 +213,11 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       </ActionMenu>
     </div>
     <div className={styles.gitActions} role="group" aria-label={t('shell.repoBar.gitActions')}>
-      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.fetchTitle')} onClick={() => repoId && void run('Fetch', () => syncFetch(repoId, remote))}><ToolbarIcon name="fetch" /><span>Fetch</span></button>
+      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.fetchTitle')} onClick={() => repoId && void run('Fetch', () => syncFetchAll(repoId), (result) => {
+        const failures = result.data.filter((entry) => entry.error).length
+        if (failures === 0) return t('ops.sync.fetchAllDone', { count: result.data.length })
+        return t('ops.sync.fetchAllPartial', { ok: result.data.length - failures, failed: failures })
+      })}><ToolbarIcon name="fetch" /><span>Fetch</span></button>
       <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
       <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={upstream ? t('shell.repoBar.pushTitle') : t('shell.repoBar.publishTitle')} onClick={() => sync('push')}><ToolbarIcon name="push" /><span>Push</span></button>
       <button type="button" className={styles.action} disabled={!repoId || busy} onClick={onNewBranch} title={t('shell.repoBar.branchTitle')}><ToolbarIcon name="branch" /><span>{t('common.branch')}</span></button>

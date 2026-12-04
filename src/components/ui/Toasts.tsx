@@ -19,13 +19,22 @@ export type ToastTone = 'success' | 'info' | 'error'
 
 export type ToastNotice = PresentedError & { action?: ErrorAction }
 
+export type ToastAction = {
+  label: string
+  run: () => void
+  /** Keep the toast open after the click (Copy). Default: close. */
+  keepOpen?: boolean
+}
+
 export type ToastInput = {
   tone?: ToastTone
   message: string
   /** Structured failure: title, next step, collapsed detail. */
   notice?: ToastNotice
+  /** Extra buttons that stay put, e.g. "Copy the SHA". */
+  actions?: ToastAction[]
   /** Optional button, e.g. "Undo"; running it closes the toast. */
-  action?: { label: string; run: () => void }
+  action?: ToastAction
   /**
    * A channel holds at most one toast: a new message replaces the previous
    * one and `dismiss(channel)` clears it, like the banner it replaces.
@@ -93,7 +102,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => void }) {
   const [paused, setPaused] = useState(false)
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const lifetime = toast.action ? ACTION_LIFETIME : LIFETIME[toast.tone]
+  const lifetime = toast.action || toast.actions?.length ? ACTION_LIFETIME : LIFETIME[toast.tone]
   const remaining = useRef(lifetime ?? 0)
   const startedAt = useRef(0)
   const toastId = toast.id
@@ -118,12 +127,14 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => 
     ? [toast.notice.detail, toast.notice.code].filter((part) => part && part.length > 0).join('\n\n')
     : ''
   const noticeAction = toast.notice?.action
+  const extraActions = toast.notice ? [] : (toast.actions ?? [])
   const undoAction = toast.notice ? undefined : toast.action
 
   return (
     <div
       className={styles.toast}
       data-tone={toast.tone}
+      data-channel={toast.channel}
       data-paused={paused ? 'true' : undefined}
       role={toast.tone === 'error' ? 'alert' : 'status'}
       aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
@@ -151,13 +162,26 @@ function ToastItem({ toast, onClose }: { toast: Toast; onClose: (id: number) => 
             {subtitle}
           </p>
         ) : null}
-        {noticeAction || undoAction || technical ? (
+        {noticeAction || extraActions.length > 0 || undoAction || technical ? (
           <div className={styles.footer}>
             {noticeAction ? (
               <button type="button" className={styles.action} onClick={noticeAction.run}>
                 {noticeAction.label}
               </button>
             ) : null}
+            {extraActions.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                className={styles.action}
+                onClick={() => {
+                  item.run()
+                  if (!item.keepOpen) onClose(toast.id)
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
             {undoAction ? (
               <button
                 type="button"

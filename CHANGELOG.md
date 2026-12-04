@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Operation journals show how long an action took**: a push that ran for two minutes reads `2 min 0 s` in the activity log, the status-bar operations list and the recovery journal. Ten seconds or more stay in the main text colour so a slow command is visible at a glance.
+
+### Changed
+
+- **Pipeline status ignores the tracking remote**: when a repository is linked to more than one forge, the toolbar and the pipelines panel keep the same CI (a matching fetch remote, then GitLab) instead of switching when the current branch tracks GitHub or Azure.
+- **Fetch updates every remote**: the toolbar Fetch button and the command palette Fetch command run `git fetch` on all remotes, so a commit pushed to GitHub still appears while the current branch tracks GitLab. The sync panel still offers a single-remote fetch.
+- **A successful commit leaves the file editor**: SHA, Copy and Undo move to a toast; the central diff/editor closes, the file list on the right stays. Hook output stays only while the commit runs, or if it failed.
+
+### Fixed
+
+- **Side-by-side diffs scroll like two editors**: old and new sit in equal panes, each with its own scrollbar, and the two stay in sync. Line numbers stay pinned on the left of each pane. The yellow minimap is hidden in this mode. Word wrap still folds lines inside the column.
+- **A missing workspace repository can be dropped from the toast**: opening a workspace that still lists a deleted worktree offers *Remove from workspace*, so the warning does not come back on the next switch.
+- **Staging a file with + selects the next one**: the file below in *To stage* opens, or the one above when it was the last row; − does the same in *Ready to commit*.
+
 ## [2.2.0] — 2026-11-26
 
 ### Added
