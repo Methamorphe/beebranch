@@ -1367,9 +1367,9 @@ fn interactive_cherry_pick_conflict_can_abort_to_original_tip() {
         fixture.runner(),
         fixture.path(),
         &start,
-        &[sha.clone()],
+        std::slice::from_ref(&sha),
         &[RebaseStep {
-            sha,
+            sha: sha.clone(),
             action: RebaseAction::Pick,
             message: None,
         }],
