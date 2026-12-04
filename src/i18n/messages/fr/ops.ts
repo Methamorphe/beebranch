@@ -27,6 +27,7 @@ const messages = {
   'ops.gitflow.plan': 'Intégrer {source} au SHA {sha} dans les branches suivantes.',
   'ops.gitflow.closeHint': 'Fermer le plan à son étape actuelle.',
   'ops.sparse.title': 'Extraction sélective',
+  'ops.sparse.edit': 'Modifier les chemins',
   'ops.sparse.paths': 'Chemins du dépôt, un par ligne',
   'ops.sparse.enabled': 'L’extraction sélective est activée.',
   'ops.sparse.disabled': 'Tous les fichiers sont extraits.',

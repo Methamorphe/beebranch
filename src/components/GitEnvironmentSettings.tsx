@@ -128,26 +128,32 @@ export function SparseCheckoutSettings({ repoId, onMutated }: { repoId: string; 
 
   if (!view) return null
   return (
-    <div className={p2.setting}>
+    <div className={`${p2.setting} ${styles.sparse}`}>
       <div>
         <strong>{t('ops.sparse.title')}</strong>
         <p>{t(view.enabled ? 'ops.sparse.enabled' : 'ops.sparse.disabled')}</p>
-        {view.rules.length ? <pre>{view.rules.join('\n')}</pre> : null}
         {error ? <p role="alert">{error}</p> : null}
       </div>
-      <div className={p2.settingControls}>
-        <label>
-          {t('ops.sparse.paths')}
-          <textarea value={paths} disabled={busy} onChange={(event) => setPaths(event.target.value)} />
-        </label>
-        <button type="button" className={p2.secondary} disabled={busy} onClick={() => void prepare()}>{t('ops.sparse.preview')}</button>
-        {view.enabled ? <>
-          <button type="button" className={p2.secondary} disabled={busy}
-            onClick={() => setPending({ update: { kind: 'reapply' } })}>{t('ops.sparse.reapply')}</button>
-          <button type="button" className={p2.secondary} disabled={busy}
-            onClick={() => setPending({ update: { kind: 'disable' } })}>{t('ops.sparse.disable')}</button>
-        </> : null}
-      </div>
+      <details className={styles.sparseOptions}>
+        <summary>{t('ops.sparse.edit')}</summary>
+        <div className={styles.editor}>
+          {view.rules.length ? <pre className={styles.rules}>{view.rules.join('\n')}</pre> : null}
+          <label className={p2.field}>
+            {t('ops.sparse.paths')}
+            <textarea value={paths} disabled={busy} onChange={(event) => setPaths(event.target.value)} />
+          </label>
+          <div className={p2.row}>
+            <button type="button" className={p2.secondary} disabled={busy}
+              onClick={() => void prepare()}>{t('ops.sparse.preview')}</button>
+            {view.enabled ? <>
+              <button type="button" className={p2.secondary} disabled={busy}
+                onClick={() => setPending({ update: { kind: 'reapply' } })}>{t('ops.sparse.reapply')}</button>
+              <button type="button" className={p2.secondary} disabled={busy}
+                onClick={() => setPending({ update: { kind: 'disable' } })}>{t('ops.sparse.disable')}</button>
+            </> : null}
+          </div>
+        </div>
+      </details>
       <ConfirmBar open={pending !== null} title={t('ops.sparse.title')}
         consequence={pending?.preview
           ? t('ops.sparse.hide', { count: pending.preview.hiddenCount })

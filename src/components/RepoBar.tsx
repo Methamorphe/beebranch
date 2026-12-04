@@ -217,20 +217,22 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
         if (failures === 0) return t('ops.sync.fetchAllDone', { count: result.data.length })
         return t('ops.sync.fetchAllPartial', { ok: result.data.length - failures, failed: failures })
       })}><ToolbarIcon name="fetch" /><span>Fetch</span></button>
-      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
-      <ActionMenu
-        label={t('ops.sync.toolbarPullStrategy', { strategy: pullStrategyLabel })}
-        disabled={disabled}
-        triggerClassName={styles.action}
-        triggerContent={<><span>{pullStrategyLabel}</span><ToolbarIcon name="chevron" /></>}
-      >
-        {PULL_STRATEGIES.map(({ value, labelKey }) => (
-          <button key={value} type="button" aria-current={value === pullStrategy ? 'true' : undefined}
-            onClick={() => void savePullStrategy(value).catch((cause) => onError(presentError(cause)))}>
-            {value === pullStrategy ? '✓ ' : ''}{t(labelKey)}
-          </button>
-        ))}
-      </ActionMenu>
+      <div className={styles.pullSplit}>
+        <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
+        <ActionMenu
+          label={t('ops.sync.toolbarPullStrategy', { strategy: pullStrategyLabel })}
+          disabled={disabled}
+          triggerClassName={`${styles.action} ${styles.pullOptions}`}
+          triggerContent={<ToolbarIcon name="chevron" />}
+        >
+          {PULL_STRATEGIES.map(({ value, labelKey }) => (
+            <button key={value} type="button" aria-current={value === pullStrategy ? 'true' : undefined}
+              onClick={() => void savePullStrategy(value).catch((cause) => onError(presentError(cause)))}>
+              {value === pullStrategy ? '✓ ' : ''}{t(labelKey)}
+            </button>
+          ))}
+        </ActionMenu>
+      </div>
       <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={upstream ? t('shell.repoBar.pushTitle') : t('shell.repoBar.publishTitle')} onClick={() => sync('push')}><ToolbarIcon name="push" /><span>Push</span></button>
       <button type="button" className={styles.action} disabled={!repoId || busy} onClick={onNewBranch} title={t('shell.repoBar.branchTitle')}><ToolbarIcon name="branch" /><span>{t('common.branch')}</span></button>
       <button type="button" className={styles.action} disabled={disabled || stashBlocked} onClick={() => repoId && void run('Stash', () => stashCreate({ repoId, includeUntracked: true }), () => t('commit.stash.createdNotice'))} title={t('shell.repoBar.stashTitle')}><ToolbarIcon name="stash" /><span>Stash</span></button>

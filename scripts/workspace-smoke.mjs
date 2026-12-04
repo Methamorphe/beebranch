@@ -1062,12 +1062,25 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       && calls[2][1].strategy === 'ffOnly'
       && !document.querySelector('[role="alertdialog"]')
   })()`)
+  await check('pull-split-defaults-to-git-config', `(() => {
+    const arrow = document.querySelector('button[aria-label="Stratégie de pull · Config Git"]')
+    return arrow?.previousElementSibling?.textContent.trim() === 'Pull' && arrow.textContent.trim() === ''
+  })()`)
+  await click('button[aria-label="Stratégie de pull · Config Git"]')
+  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim() === 'rebase').click()`)
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · rebase"]') !== null`, 'rebase strategy preference')
+  await check('pull-strategy-selection-only-saves-app-preference', `window.__preferenceStore['git.pullStrategy'] === 'rebase'
+    && window.__reviewedPullCalls.length === 3`)
   await evaluate(client, 'window.__reviewedPullDiverged = true')
   await evaluate(client, clickToolbarPull)
   await waitFor(client, `document.querySelector('[role="alertdialog"]') !== null`, 'diverged pull confirmation')
   await check('diverged-pull-awaits-confirmation', `window.__reviewedPullCalls.filter(([command]) => command === 'sync_pull').length === 1`)
-  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
-  await waitFor(client, `document.querySelector('[role="alertdialog"]') === null`, 'cancel diverged pull')
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Pull').click()`)
+  await waitFor(client, `window.__reviewedPullCalls.some(([command, request]) => command === 'sync_pull' && request.strategy === 'rebase')`, 'pull uses selected strategy')
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · rebase"]:not(:disabled)') !== null`, 'pull finished')
+  await click('button[aria-label="Stratégie de pull · rebase"]')
+  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim() === 'Config Git').click()`)
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Config Git"]') !== null`, 'reset pull strategy')
   await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__reviewedPullInvoke')
 
   // Clicking a repository tab while settings are open leaves them for the graph.
@@ -1112,6 +1125,9 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('gitflow-activates-conventional-branches-in-one-click', `window.__workflowCalls.some(({ kind, enabled, production, integration }) =>
     kind === 'configure' && enabled && production === 'main' && integration === 'develop')`)
   await evaluate(client, `window.__gitflowTop = document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top`)
+  await check('sparse-editor-starts-collapsed', `!([...document.querySelectorAll('summary')].find((summary) =>
+    summary.textContent.trim() === 'Modifier les chemins')?.parentElement.open)`)
+  await evaluate(client, `[...document.querySelectorAll('summary')].find((summary) => summary.textContent.trim() === 'Modifier les chemins').click()`)
   await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Prévisualiser les règles').click()`)
   await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('docs/draft.md')`, 'sparse collision preview')
   await check('confirmation-does-not-shift-settings', `document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top === window.__gitflowTop`)

@@ -22,3 +22,27 @@
 
 .contextName { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .value { width:100%; }
+
+.pullSplit {
+  display: flex;
+  flex: none;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.pullSplit .action {
+  height: 28px;
+  min-height: 28px;
+}
+
+.pullSplit > .pullOptions {
+  padding: 0 4px;
+  border-left: 1px solid var(--border);
+  border-radius: 0 5px 5px 0;
+}
+
+.pullOptions > svg {
+  width: 13px;
+  height: 13px;
+}

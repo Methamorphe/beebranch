@@ -27,6 +27,7 @@ const messages = {
   'ops.gitflow.plan': 'Integrate {source} at {sha} into these targets.',
   'ops.gitflow.closeHint': 'Close the plan at its current step.',
   'ops.sparse.title': 'Sparse checkout',
+  'ops.sparse.edit': 'Edit paths',
   'ops.sparse.paths': 'Repository paths, one per line',
   'ops.sparse.enabled': 'Sparse checkout is enabled.',
   'ops.sparse.disabled': 'All files are checked out.',
