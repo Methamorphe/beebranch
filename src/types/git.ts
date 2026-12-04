@@ -552,6 +552,7 @@ export type SyncOutcome = {
   headBefore?: string | null
   headAfter?: string | null
   behindUpstream?: number | null
+  localChangesRestored?: boolean
 }
 
 export type RemoteFetchOutcome = {

@@ -792,18 +792,15 @@ fn run_repo_action(
                     )?;
                     sync::finish(command, SyncKind::Fetch, || None)?
                 }
-                WorkspaceAction::Pull => {
-                    let command = sync::spawn_pull(
-                        &auth_runner,
-                        worktree,
-                        &remote_for_job,
-                        &branch_for_job,
-                        strategy,
-                        &context,
-                        |_| {},
-                    )?;
-                    sync::finish(command, SyncKind::Pull, || None)?
-                }
+                WorkspaceAction::Pull => sync::pull(
+                    &auth_runner,
+                    discovery,
+                    &remote_for_job,
+                    &branch_for_job,
+                    strategy,
+                    &context,
+                    |spec| sync::finish(auth_runner.spawn(spec, |_| {})?, SyncKind::Pull, || None),
+                )?,
             })
         })();
         // A pull is not recorded: like any unrecorded mutation it invalidates

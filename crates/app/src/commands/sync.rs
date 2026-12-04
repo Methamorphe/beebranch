@@ -375,33 +375,39 @@ pub async fn sync_pull(
             let worktree = discovery.worktree()?;
             let context = beebranch_git::OperationContext::new(&operation_id, "pull");
             let before = sync::branch_position(runner, worktree);
-            let command = sync::spawn_pull(
+            let mut outcome = sync::pull(
                 runner,
-                worktree,
+                discovery,
                 &request.remote,
                 &request.branch,
                 request.strategy.unwrap_or(PullStrategy::Auto),
                 &context,
-                operation_progress(&app, &operation_id, &request.repo_id),
+                |spec| {
+                    let command = runner.spawn(
+                        spec,
+                        operation_progress(&app, &operation_id, &request.repo_id),
+                    )?;
+                    if let Ok(mut flags) = operations.lock() {
+                        flags.insert(
+                            operation_id.clone(),
+                            (request.repo_id.clone(), command.cancel_flag()),
+                        );
+                    }
+                    emit_operation(
+                        &app,
+                        "op://started",
+                        serde_json::json!({ "operationId": operation_id, "repoId": request.repo_id }),
+                    );
+                    let remote_check = || {
+                        sync::remote_branch_sha(runner, worktree, &request.remote, &request.branch)
+                    };
+                    let outcome = sync::finish(command, SyncKind::Pull, remote_check);
+                    if let Ok(mut flags) = operations.lock() {
+                        flags.remove(&operation_id);
+                    }
+                    outcome
+                },
             )?;
-            if let Ok(mut flags) = operations.lock() {
-                flags.insert(
-                    operation_id.clone(),
-                    (request.repo_id.clone(), command.cancel_flag()),
-                );
-            }
-            emit_operation(
-                &app,
-                "op://started",
-                serde_json::json!({ "operationId": operation_id, "repoId": request.repo_id }),
-            );
-            let remote_check =
-                || sync::remote_branch_sha(runner, worktree, &request.remote, &request.branch);
-            let outcome = sync::finish(command, SyncKind::Pull, remote_check);
-            if let Ok(mut flags) = operations.lock() {
-                flags.remove(&operation_id);
-            }
-            let mut outcome = outcome?;
             let after = sync::branch_position(runner, worktree);
             outcome.head_before = before.head;
             outcome.head_after = after.head;

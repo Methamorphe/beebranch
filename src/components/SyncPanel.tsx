@@ -315,6 +315,9 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
       {outcome ? (
         <div className={p2.listHeader} role="status">
           <span className={`${p2.chip} ${p2.chipGood}`}>{t('ops.sync.outcomeDone', { kind: outcome.kind })}</span>
+          {outcome.localChangesRestored ? (
+            <span className={p2.chip}>{t('workbench.notice.localChangesRestored').trim()}</span>
+          ) : null}
           {outcome.remoteSha ? (
             <span className={`${p2.mono} ${p2.count}`}>
               {t('ops.sync.remoteSha', { sha: outcome.remoteSha.slice(0, 10) })}

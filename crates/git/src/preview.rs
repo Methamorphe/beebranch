@@ -41,7 +41,7 @@ pub struct OperationPreview {
     pub deletions: u32,
     pub conflict_check: ConflictCheck,
     pub conflicted_files: Vec<String>,
-    /// Local changes would be stashed by the operation (checkout).
+    /// Local changes would be stashed by the operation.
     pub stashes_local_changes: bool,
     /// The remote branch is unknown: the first push creates it.
     pub upstream_missing: bool,
@@ -128,12 +128,11 @@ pub fn operation(
         PreviewOperation::Pull { remote, branch } => {
             validate_remote(remote)?;
             log::validate_revision(branch)?;
-            if dirty_tracked {
-                preview.blocked_reason = Some(
-                    "Des modifications locales empêchent le pull. Committez ou stashez vos modifications."
-                        .to_owned(),
-                );
+            if status.counts.conflicted > 0 {
+                preview.blocked_reason =
+                    Some("Résolvez les conflits en cours avant de lancer le pull.".to_owned());
             }
+            preview.stashes_local_changes = status.counts.is_dirty() && !status.branch.unborn;
             let Some(upstream) = upstream_of(runner, worktree, branch, remote) else {
                 preview.upstream_missing = true;
                 preview.blocked_reason = Some(format!(

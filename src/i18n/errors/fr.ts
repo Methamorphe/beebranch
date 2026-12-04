@@ -90,6 +90,14 @@ const errors = {
     remediation:
       "Lisez le motif dans les détails : une branche protégée ou un hook peut bloquer l'envoi.",
   },
+  'git.pull_stash_restore_failed': {
+    message: 'Pull terminé, mais les modifications locales restent dans le stash {sha}.',
+    remediation: 'Résolvez les conflits ou terminez l’opération en cours, puis vérifiez le stash avant de le réappliquer.',
+  },
+  'git.pull_stash_retained': {
+    message: 'Pull interrompu. Les modifications locales sont conservées dans le stash {sha}.',
+    remediation: 'Résolvez les conflits ou terminez l’opération en cours, puis vérifiez le stash avant de le réappliquer.',
+  },
   'git.unresolved_conflicts': {
     message: 'Il reste des conflits à résoudre.',
     remediation: "Corrigez les fichiers signalés, puis continuez l'opération.",

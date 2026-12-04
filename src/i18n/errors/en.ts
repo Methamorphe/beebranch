@@ -81,6 +81,14 @@ const errors: Record<keyof typeof fr, ErrorCopy> = {
     message: 'The server refused the send.',
     remediation: 'Read the reason in the details: a protected branch or a hook can block the send.',
   },
+  'git.pull_stash_restore_failed': {
+    message: 'Pull completed, but local changes remain in stash {sha}.',
+    remediation: 'Resolve conflicts or finish the current operation, then check the stash before reapplying it.',
+  },
+  'git.pull_stash_retained': {
+    message: 'Pull interrupted. Local changes are saved in stash {sha}.',
+    remediation: 'Resolve conflicts or finish the current operation, then check the stash before reapplying it.',
+  },
   'git.unresolved_conflicts': {
     message: 'Some conflicts are still unresolved.',
     remediation: 'Fix the listed files, then continue the operation.',
