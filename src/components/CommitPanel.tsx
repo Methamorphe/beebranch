@@ -270,128 +270,158 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
             spellCheck
           />
           <div className={styles.messageTools}>
-          <ActionMenu label={t('commit.panel.typeMenu')} triggerContent={<>{t('commit.panel.typeTrigger')}</>} triggerClassName={styles.helperMenu} disabled={busy}>
-            {COMMIT_TYPES.map((type) => (
-              <button key={type} type="button" role="menuitem" onClick={() => {
-                const next = applyCommitType(message, type)
-                const newline = next.indexOf('\n')
-                insertMessage(next, newline === -1 ? next.length : newline)
-              }}>
-                <code>{type}</code> {t(`commit.panel.type.${type}`)}
-              </button>
-            ))}
-          </ActionMenu>
-          {recent.length > 0 ? (
-            <ActionMenu label={t('commit.panel.recentMenu')} triggerContent={<>{t('commit.panel.recentTrigger')}</>} triggerClassName={styles.helperMenu} menuClassName={styles.recentMenu} disabled={busy}>
-              {recent.map((item) => (
-                <button key={item} type="button" role="menuitem" title={item} onClick={() => insertMessage(item)}>
-                  {item.split('\n')[0]}
+            <ActionMenu label={t('commit.panel.typeMenu')} triggerContent={<>{t('commit.panel.typeTrigger')}</>} triggerClassName={styles.helperMenu} menuClassName={styles.typeMenu} disabled={busy}>
+              {COMMIT_TYPES.map((type) => (
+                <button key={type} type="button" onClick={() => {
+                  const next = applyCommitType(message, type)
+                  const newline = next.indexOf('\n')
+                  insertMessage(next, newline === -1 ? next.length : newline)
+                }}>
+                  <span className={styles.typePrefix}>{type}</span>
+                  <span>{t(`commit.panel.type.${type}`)}</span>
                 </button>
               ))}
             </ActionMenu>
-          ) : null}
-          <p className={`${shared.counter} ${remaining < 0 ? shared.counterOver : ''}`} data-role="commit-subject-counter" data-over={remaining < 0 ? '' : undefined}>
-            {remaining >= 0
-              ? plural('commit.panel.subjectRemaining.one', 'commit.panel.subjectRemaining.other', remaining, { limit: SUBJECT_LIMIT })
-              : plural('commit.panel.subjectOver.one', 'commit.panel.subjectOver.other', -remaining, { limit: SUBJECT_LIMIT })}
-          </p>
-          </div>
-          <details className={styles.options}><summary><ToolbarIcon name="chevron" size={12} /><span>{t('commit.panel.options')}{amend ? ` · ${t('commit.panel.optionsAmend')}` : ''}{allowEmpty ? ` · ${t('commit.panel.optionsEmpty')}` : ''}</span></summary><div className={shared.row}>
-            <label className={shared.checkbox}>
-              <input
-                type="checkbox"
-                checked={amend}
-                onChange={(event) => { setAmend(event.target.checked); setAmendDraft(null) }}
-              />
-              {t('commit.panel.amend')}
-            </label>
-            <label className={shared.checkbox}>
-              <input
-                type="checkbox"
-                checked={amend && keepMessage}
-                disabled={!amend}
-                onChange={(event) => setKeepMessage(event.target.checked)}
-              />
-              {t('commit.panel.keepMessage')}
-            </label>
-            <label className={shared.checkbox}>
-              <input
-                type="checkbox"
-                checked={allowEmpty}
-                onChange={(event) => setAllowEmpty(event.target.checked)}
-              />
-              {t('commit.panel.allowEmpty')}
-            </label>
-            <label className={shared.checkbox} title={t('commit.panel.skipHooksHint')}>
-              <input
-                type="checkbox"
-                checked={skipHooks}
-                onChange={(event) => setSkipHooks(event.target.checked)}
-              />
-              {t('commit.panel.skipHooks')}
-            </label>
-          </div>
-          {template ? (
-            <details className={styles.identity}>
-              <summary>{t('commit.panel.templateTitle')}</summary>
-              {template.unreadable ? <p role="status">{t('commit.panel.templateUnreadable')}</p> : null}
-              {templateDraft ? (
-                <div className={shared.stack}>
-                  <label>
-                    {t('commit.panel.templateTitle')}
-                    <select value={templateDraft.mode} onChange={(event) => {
-                      const mode = event.target.value as CommitTemplateSettings['mode']
-                      setTemplateDraft({ ...templateDraft, mode })
-                    }}>
-                      <option value="git">{t('commit.panel.templateGit')}</option>
-                      <option value="custom">{t('commit.panel.templateCustom')}</option>
-                      <option value="off">{t('commit.panel.templateOff')}</option>
-                    </select>
-                  </label>
-                  {templateDraft.mode === 'custom' ? (
-                    <textarea aria-label={t('commit.panel.templateCustom')} value={templateDraft.text}
-                      onChange={(event) => setTemplateDraft({ ...templateDraft, text: event.target.value })} />
-                  ) : null}
-                  <label className={shared.checkbox}>
-                    <input type="checkbox" checked={templateDraft.stripComments}
-                      onChange={(event) => setTemplateDraft({ ...templateDraft, stripComments: event.target.checked })} />
-                    {t('commit.panel.templateStrip')}
-                  </label>
-                  {templateError ? <p role="alert">{templateError}</p> : null}
-                  <button type="button" className={shared.secondary} disabled={savingTemplate}
-                    onClick={() => void persistTemplate()}>{t('common.save')}</button>
-                  <button type="button" className={shared.secondary} disabled={savingTemplate}
-                    onClick={() => setTemplateDraft(null)}>{t('common.cancel')}</button>
-                </div>
-              ) : (
-                <button type="button" className={shared.secondary}
-                  onClick={() => setTemplateDraft(template.settings)}>{t('commit.panel.templateEdit')}</button>
-              )}
-            </details>
-          ) : null}
-          <details className={styles.identity}><summary><ToolbarIcon name="chevron" size={12} /><span>{t('commit.panel.identity')}</span></summary>
-          {config ? (
-            <div className={shared.stack}>
-              <span>
-                <strong>{config.name}</strong> · {config.email}
-              </span>
-              <span>
-                {t('commit.panel.signature', {
-                  state: config.signing
-                    ? t('commit.panel.signatureEnabled')
-                    : t('commit.panel.signatureDisabled'),
-                })}
-                {config.signingKey ? ` · ${t('commit.panel.signatureKey', { key: config.signingKey })}` : ''}
-                {config.signingFormat ? ` · ${t('commit.panel.signatureFormat', { format: config.signingFormat })}` : ''}
-              </span>
-            </div>
-          ) : (
-            <p className={shared.notice}>{t('commit.panel.loadingConfig')}</p>
-          )}
+            {recent.length > 0 ? (
+              <ActionMenu label={t('commit.panel.recentMenu')} triggerContent={<>{t('commit.panel.recentTrigger')}</>} triggerClassName={styles.helperMenu} menuClassName={styles.recentMenu} disabled={busy}>
+                {recent.map((item) => (
+                  <button key={item} type="button" role="menuitem" title={item} onClick={() => insertMessage(item)}>
+                    {item.split('\n')[0]}
+                  </button>
+                ))}
+              </ActionMenu>
+            ) : null}
+            <ActionMenu
+              label={[
+                t('commit.panel.options'),
+                amend && t('commit.panel.optionsAmend'),
+                allowEmpty && t('commit.panel.optionsEmpty'),
+                skipHooks && t('commit.panel.skipHooks'),
+              ].filter(Boolean).join(' · ')}
+              triggerClassName={styles.helperMenu}
+              triggerContent={<span className={styles.optionsTrigger} data-active={amend || allowEmpty || skipHooks || undefined}>
+                <ToolbarIcon name="settings" size={14} />{t('commit.panel.optionsTrigger')}
+              </span>}
+              menuClassName={styles.optionsMenu}
+              closeOnAction={false}
+              disabled={busy}
+            >
+              <div className={styles.optionList}>
+                <label className={shared.checkbox}>
+                  <input
+                    type="checkbox"
+                    checked={amend}
+                    disabled={busy}
+                    onChange={(event) => { setAmend(event.target.checked); setAmendDraft(null) }}
+                  />
+                  {t('commit.panel.amend')}
+                </label>
+                <label className={shared.checkbox}>
+                  <input
+                    type="checkbox"
+                    checked={amend && keepMessage}
+                    disabled={!amend || busy}
+                    onChange={(event) => setKeepMessage(event.target.checked)}
+                  />
+                  {t('commit.panel.keepMessage')}
+                </label>
+                <label className={shared.checkbox}>
+                  <input
+                    type="checkbox"
+                    checked={allowEmpty}
+                    disabled={busy}
+                    onChange={(event) => setAllowEmpty(event.target.checked)}
+                  />
+                  {t('commit.panel.allowEmpty')}
+                </label>
+                <label className={shared.checkbox} title={t('commit.panel.skipHooksHint')}>
+                  <input
+                    type="checkbox"
+                    checked={skipHooks}
+                    disabled={busy}
+                    onChange={(event) => setSkipHooks(event.target.checked)}
+                  />
+                  {t('commit.panel.skipHooks')}
+                </label>
+              </div>
+              {template ? (
+                <details className={styles.identity}>
+                  <summary><ToolbarIcon name="chevron" size={12} />{t('commit.panel.templateTitle')}</summary>
+                  {template.unreadable ? <p role="status">{t('commit.panel.templateUnreadable')}</p> : null}
+                  {templateDraft ? (
+                    <div className={shared.stack}>
+                      <label>
+                        {t('commit.panel.templateTitle')}
+                        <select value={templateDraft.mode} onChange={(event) => {
+                          const mode = event.target.value as CommitTemplateSettings['mode']
+                          setTemplateDraft({ ...templateDraft, mode })
+                        }}>
+                          <option value="git">{t('commit.panel.templateGit')}</option>
+                          <option value="custom">{t('commit.panel.templateCustom')}</option>
+                          <option value="off">{t('commit.panel.templateOff')}</option>
+                        </select>
+                      </label>
+                      {templateDraft.mode === 'custom' ? (
+                        <textarea aria-label={t('commit.panel.templateCustom')} value={templateDraft.text}
+                          onChange={(event) => setTemplateDraft({ ...templateDraft, text: event.target.value })} />
+                      ) : null}
+                      <label className={shared.checkbox}>
+                        <input type="checkbox" checked={templateDraft.stripComments}
+                          onChange={(event) => setTemplateDraft({ ...templateDraft, stripComments: event.target.checked })} />
+                        {t('commit.panel.templateStrip')}
+                      </label>
+                      {templateError ? <p role="alert">{templateError}</p> : null}
+                      <button type="button" className={shared.secondary} disabled={savingTemplate}
+                        onClick={() => void persistTemplate()}>{t('common.save')}</button>
+                      <button type="button" className={shared.secondary} disabled={savingTemplate}
+                        onClick={() => setTemplateDraft(null)}>{t('common.cancel')}</button>
+                    </div>
+                  ) : (
+                    <button type="button" className={shared.secondary}
+                      onClick={() => setTemplateDraft(template.settings)}>{t('commit.panel.templateEdit')}</button>
+                  )}
+                </details>
+              ) : null}
+              <details className={styles.identity}><summary><ToolbarIcon name="chevron" size={12} /><span>{t('commit.panel.identity')}</span></summary>
+                {config ? (
+                  <div className={shared.stack}>
+                    <span>
+                      <strong>{config.name}</strong> · {config.email}
+                    </span>
+                    <span>
+                      {t('commit.panel.signature', {
+                        state: config.signing
+                          ? t('commit.panel.signatureEnabled')
+                          : t('commit.panel.signatureDisabled'),
+                      })}
+                      {config.signingKey ? ` · ${t('commit.panel.signatureKey', { key: config.signingKey })}` : ''}
+                      {config.signingFormat ? ` · ${t('commit.panel.signatureFormat', { format: config.signingFormat })}` : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <p className={shared.notice}>{t('commit.panel.loadingConfig')}</p>
+                )}
 
-          <p className={shared.notice}>{t('commit.panel.hooksNotice')}</p>          </details>
-          <button type="button" className={shared.secondary} disabled={busy} onClick={() => setMessage(t('commit.panel.template'))}>{t('commit.panel.useTemplate')}</button>
-          </details>
+                <p className={shared.notice}>{t('commit.panel.hooksNotice')}</p>
+              </details>
+              <button type="button" className={shared.secondary} disabled={busy} onClick={() => setMessage(t('commit.panel.template'))}>{t('commit.panel.useTemplate')}</button>
+            </ActionMenu>
+            <p className={`${shared.counter} ${remaining < 0 ? shared.counterOver : ''}`} data-role="commit-subject-counter" data-over={remaining < 0 ? '' : undefined}>
+              {remaining >= 0
+                ? plural('commit.panel.subjectRemaining.one', 'commit.panel.subjectRemaining.other', remaining, { limit: SUBJECT_LIMIT })
+                : plural('commit.panel.subjectOver.one', 'commit.panel.subjectOver.other', -remaining, { limit: SUBJECT_LIMIT })}
+            </p>
+          </div>
+          {onPublish && !amend ? (
+            <label className={styles.publish}>
+              <input type="checkbox" checked={pushAfter} disabled={busy}
+                onChange={(event) => setPushAfter(event.target.checked)} />
+              <span className={styles.publishText}>
+                <span>{t(pushDestination ? 'commit.panel.pushAfter' : 'commit.panel.publishAfter')}</span>
+                {pushDestination ? <span className={styles.publishTarget} title={pushDestination}>{pushDestination}</span> : null}
+              </span>
+            </label>
+          ) : null}
           <button type="button" className={`${shared.primary} ${styles.submit}`}
             disabled={!canSubmit}
             aria-keyshortcuts="Meta+Enter Control+Enter"
@@ -407,15 +437,6 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
                     ? plural('commit.panel.createWithFiles.one', 'commit.panel.createWithFiles.other', status.counts.staged)
                     : t('commit.panel.needFiles')}
           </button>
-          {onPublish && !amend ? (
-            <label className={shared.checkbox}>
-              <input type="checkbox" checked={pushAfter} disabled={busy}
-                onChange={(event) => setPushAfter(event.target.checked)} />
-              {pushDestination
-                ? t('commit.panel.pushAfter', { target: pushDestination })
-                : t('commit.panel.publishAfter')}
-            </label>
-          ) : null}
           <p className={styles.shortcutHint}><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>{t('commit.panel.enterKey')}</kbd> {t('commit.panel.toCommit')}</p>
           {hookLog.length > 0 && (busy || error) ? (
             <div className={styles.hookLog} role="status" aria-live="polite">

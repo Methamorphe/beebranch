@@ -747,9 +747,26 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   const pickCommitType = (type) => evaluate(client, `(() => {
     const trigger = document.querySelector('button[aria-label="Type de commit (Conventional Commits)"]')
     const menu = trigger && document.getElementById(trigger.getAttribute('popovertarget'))
-    const item = menu && [...menu.querySelectorAll('button')].find((button) => button.querySelector('code')?.textContent === ${JSON.stringify(type)})
+    const item = menu && [...menu.querySelectorAll('button')].find((button) => button.firstElementChild?.textContent === ${JSON.stringify(type)})
     item?.click(); return Boolean(item)
   })()`)
+  await click('button[aria-label="Type de commit (Conventional Commits)"]')
+  await check('commit-type-menu-uses-interface-font', `(() => {
+    const prefix = document.querySelector('[popover]:popover-open button span')
+    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    return Boolean(prefix && editor && getComputedStyle(prefix).fontFamily === getComputedStyle(editor).fontFamily)
+  })()`)
+  await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
+  await check('commit-publish-is-an-opt-in-before-submit', `(() => {
+    const publish = [...document.querySelectorAll('label')].find((label) => /^(Pousser après le commit|Publier la branche après le commit)/.test(label.textContent.trim()))
+    const submit = document.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
+    return Boolean(publish && submit && !publish.querySelector('input').checked
+      && (publish.compareDocumentPosition(submit) & Node.DOCUMENT_POSITION_FOLLOWING))
+  })()`)
+  await click('button[aria-label="Options du commit"]')
+  await check('commit-options-open-in-popover', `document.querySelectorAll('[popover]:popover-open input[type="checkbox"]').length === 4`)
+  await screenshot('workspace-commit-options.png')
+  await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
   await typeCommitDraft('ajouter le bouton HEAD')
   await pickCommitType('feat')
   await check('commit-type-prefixes-subject', `document.querySelector('textarea[aria-label="Message de commit"]').value === 'feat: ajouter le bouton HEAD'`)

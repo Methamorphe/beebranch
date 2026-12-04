@@ -1360,7 +1360,7 @@ try {
   }
   await screenshot(client, 'p1-views.png')
   const markers = {
-    Commit: ['Nouveau commit', 'Options du commit'],
+    Commit: ['Nouveau commit', 'Options'],
     Synchronisation: ['Remote et branche', 'Progression'],
     Stashes: ['Créer un stash', 'Stashes'],
     'Deep search': ['Recherche approfondie'],
