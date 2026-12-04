@@ -2,8 +2,6 @@
 .stack { display:flex; flex-direction:column; gap:0; }
 .compact section { min-width:0; padding:0; border:0; background:none; }
 .compact h2 { margin:0 0 8px; color:var(--text); font-size:14px; font-weight:600; letter-spacing:0; text-transform:none; }
-.compact textarea { min-height:132px; max-height:200px; padding:10px 12px; font:14px/1.6 var(--sans); }
-.compact textarea::placeholder { color:var(--muted); opacity:.8; }
 .compact p { margin:6px 0 0; font-size:12px; }
 .messageTools { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-top:4px; }
 .messageTools > p { margin:0 0 0 auto !important; }
@@ -31,11 +29,56 @@
 .shortcutHint kbd { padding:0 3px; border:1px solid var(--border); border-radius:3px; color:var(--muted-strong); font:10px var(--mono); }
 .hookLog { margin-top:10px; }
 .hookLogTitle { margin:0 0 6px; color:var(--muted-strong); font-size:11px; font-weight:600; letter-spacing:.03em; text-transform:uppercase; }
-@media(max-height:760px) and (min-width:1001px) { .compact textarea { min-height:100px; } }
 /* Embedded in a resizable section: the message field absorbs the height. */
 .compact.embedded { flex:1 1 auto; display:flex; flex-direction:column; min-height:0; padding-top:2px; border-top:0; }
 .embedded .stack, .embedded section { flex:1 1 auto; display:flex; flex-direction:column; min-height:0; }
-.embedded textarea { flex:1 0 auto; min-height:96px; max-height:none; resize:none; }
+
+.messageFields {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.messageFields :is(input, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 13px/1.5 var(--sans);
+}
+
+.messageFields input {
+  flex: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.messageFields textarea {
+  min-height: 60px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  resize: vertical;
+}
+
+.messageFields :is(input, textarea):focus-visible {
+  outline: 1px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
+.embedded .messageFields,
+.embedded .messageFields textarea {
+  flex: 1 0 auto;
+}
+
+.embedded .messageFields textarea {
+  resize: none;
+}
 
 .typeMenu,
 .optionsMenu {

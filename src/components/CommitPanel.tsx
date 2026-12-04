@@ -86,21 +86,9 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
   const [busy, setBusy] = useState(false)
   const [hookLog, setHookLog] = useState<string[]>([])
   const hooking = useRef(false)
-  const editorRef = useRef<HTMLTextAreaElement>(null)
+  const subjectRef = useRef<HTMLInputElement>(null)
   const [recentState, setRecentState] = useState(() => ({ repoId, items: readRecentCommitMessages(repoId) }))
   const recent = recentState.repoId === repoId ? recentState.items : readRecentCommitMessages(repoId)
-  /** Replace the message from a helper, then hand the caret back to the editor. */
-  const insertMessage = (next: string, caret = next.length) => {
-    if (amendDraft && amend) setAmendDraft({ ...amendDraft, message: next })
-    else setMessage(next)
-    window.requestAnimationFrame(() => {
-      const editor = editorRef.current
-      if (!editor) return
-      editor.focus()
-      editor.setSelectionRange(caret, caret)
-    })
-  }
-
   // Git executes the hooks itself: the backend announces them and streams their
   // output while the commit runs. The listener stays mounted so the first lines
   // emitted right after `commit_create` are not missed.
@@ -149,14 +137,22 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
   const editingAmend = amend && amendDraft?.sha === headSha ? amendDraft : null
   const message = amend ? editingAmend?.message ?? '' : draftMessage
 
-  const editDescription = () => {
-    const firstBreak = message.indexOf('\n')
-    if (firstBreak === -1) {
-      insertMessage(`${message}\n\n`)
-      return
-    }
-    const bodyStart = firstBreak + (message[firstBreak + 1] === '\n' ? 2 : 1)
-    insertMessage(message, bodyStart)
+  const firstBreak = message.indexOf('\n')
+  const subject = firstBreak === -1 ? message : message.slice(0, firstBreak).replace(/\r$/, '')
+  const suffix = message.slice(subject.length)
+  const description = suffix.replace(/^\r?\n(?:\r?\n)?/, '')
+  const writeMessage = (next: string) => {
+    if (editingAmend) setAmendDraft({ ...editingAmend, message: next })
+    else if (!amend) setMessage(next)
+  }
+  const insertMessage = (next: string) => {
+    writeMessage(next)
+    window.requestAnimationFrame(() => {
+      const field = subjectRef.current
+      if (!field) return
+      field.focus()
+      field.setSelectionRange(field.value.length, field.value.length)
+    })
   }
 
   useEffect(() => {
@@ -175,7 +171,7 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
     (!amend || Boolean(editingAmend)) &&
     (status?.counts.conflicted ?? 0) === 0 &&
     (allowEmpty || amend || (status?.counts.staged ?? 0) > 0) &&
-    (message.trim().length > 0 || (amend && keepMessage))
+    (subject.trim().length > 0 || (amend && keepMessage))
 
   // The limit applies to the subject line only; the body is free-form.
   const remaining = subjectRemaining(message)
@@ -260,36 +256,40 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
       <div className={compact ? styles.stack : shared.columns}>
         <section className={shared.card}>
           {embedded ? null : <h2>{t('commit.panel.title')}</h2>}
-          <textarea
-            ref={editorRef}
-            className={shared.textarea}
-            value={message}
-            disabled={amend && !editingAmend}
-            onChange={(event) => {
-              if (editingAmend) setAmendDraft({ ...editingAmend, message: event.target.value })
-              else setMessage(event.target.value)
-            }}
-            onKeyDown={(event) => {
-              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
-                event.preventDefault()
-                void submit()
-              }
-            }}
-            placeholder={t('commit.panel.placeholder')}
-            aria-label={t('commit.panel.messageAria')}
-            spellCheck
-          />
+          <div className={styles.messageFields} onKeyDown={(event) => {
+            if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+              event.preventDefault()
+              void submit()
+            }
+          }}>
+            <input
+              ref={subjectRef}
+              type="text"
+              value={subject}
+              disabled={amend && !editingAmend}
+              onChange={(event) => writeMessage(event.target.value + suffix)}
+              placeholder={t('commit.panel.subject')}
+              aria-label={t('commit.panel.subject')}
+              spellCheck
+            />
+            <textarea
+              rows={2}
+              value={description}
+              disabled={amend && !editingAmend}
+              onChange={(event) => {
+                const body = event.target.value
+                writeMessage(body ? `${subject}\n\n${body}` : subject)
+              }}
+              placeholder={t('commit.panel.description')}
+              aria-label={t('commit.panel.description')}
+              spellCheck
+            />
+          </div>
           <div className={styles.messageTools}>
-            <button type="button" className={styles.helperMenu} disabled={busy || (amend && !editingAmend)}
-              onClick={editDescription}>
-              {t('commit.panel.descriptionAction')}
-            </button>
             <ActionMenu label={t('commit.panel.typeMenu')} triggerContent={<>{t('commit.panel.typeTrigger')}</>} triggerClassName={styles.helperMenu} menuClassName={styles.typeMenu} disabled={busy}>
               {COMMIT_TYPES.map((type) => (
                 <button key={type} type="button" onClick={() => {
-                  const next = applyCommitType(message, type)
-                  const newline = next.indexOf('\n')
-                  insertMessage(next, newline === -1 ? next.length : newline)
+                  insertMessage(applyCommitType(message, type))
                 }}>
                   <span className={styles.typePrefix}>{type}</span>
                   <span>{t(`commit.panel.type.${type}`)}</span>

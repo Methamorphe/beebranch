@@ -624,7 +624,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
 
   await click('[data-role="worktree"]')
   await waitFor(client, `document.querySelector('button[title="src/module-1.ts"]') !== null`, 'working files')
-  await check('worktree-single-click-opens-files', `document.querySelector('textarea[aria-label="Message de commit"]') !== null`)
+  await check('worktree-single-click-opens-files', `document.querySelector('input[aria-label="Résumé du commit"]') !== null`)
   await check('wip-message-not-editable-until-double-click', `!document.querySelector('[data-role="worktree"] input')`)
   await evaluate(client, `document.querySelector('[data-wip-draft]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
   await waitFor(client, `document.querySelector('[data-role="worktree"] input') !== null`, 'wip message field')
@@ -637,18 +637,18 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     return true
   })()`)
-  await check('wip-message-syncs-with-commit-panel', `document.querySelector('textarea[aria-label="Message de commit"]')?.value === 'Message depuis le graphe'`)
+  await check('wip-message-syncs-with-commit-panel', `document.querySelector('input[aria-label="Résumé du commit"]')?.value === 'Message depuis le graphe'`)
   await evaluate(client, `(() => {
-    const area = document.querySelector('textarea[aria-label="Message de commit"]')
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const area = document.querySelector('input[aria-label="Résumé du commit"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(area, 'Depuis le panneau')
     area.dispatchEvent(new Event('input', { bubbles: true }))
     return true
   })()`)
   await check('commit-panel-syncs-with-wip', `document.querySelector('[data-wip-draft]')?.textContent === 'Depuis le panneau'`)
   await evaluate(client, `(() => {
-    const area = document.querySelector('textarea[aria-label="Message de commit"]')
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const area = document.querySelector('input[aria-label="Résumé du commit"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(area, '')
     area.dispatchEvent(new Event('input', { bubbles: true }))
     return true
@@ -725,7 +725,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   if (!results['status-section-resizes']) throw new Error('Repository workspace: status-section-resizes ' + JSON.stringify(sectionResize))
   await screenshot('workspace-status-section-resized.png')
   await evaluate(client, `document.querySelector('[role="separator"][aria-label="Redimensionner À préparer et Prêts à committer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
-  await check('status-commit-section', `document.querySelector('section[aria-label="Nouveau commit"] textarea[aria-label="Message de commit"]') !== null`)
+  await check('status-commit-section', `document.querySelector('section[aria-label="Nouveau commit"] input[aria-label="Résumé du commit"]') !== null`)
 
   // Space / Enter on a focused file row stage or unstage it (real CDP keys).
   const pressKey = async (key, code, windowsVirtualKeyCode, modifiers = 0, text) => {
@@ -743,7 +743,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('status-enter-unstages-file', 'true')
   await check('status-folder-clips-start', `getComputedStyle(document.querySelector('section[aria-label="À préparer"] button[title="src/module-2.ts"] span')).direction === 'rtl'`)
   // Commit type menu prefixes the subject and replaces an existing type.
-  const typeCommitDraft = (value) => evaluate(client, `(() => { const area = document.querySelector('textarea[aria-label="Message de commit"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(area, ${JSON.stringify(value)}); area.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+  const typeCommitDraft = (value) => evaluate(client, `(() => { const area = document.querySelector('input[aria-label="Résumé du commit"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(area, ${JSON.stringify(value)}); area.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
   const pickCommitType = (type) => evaluate(client, `(() => {
     const trigger = document.querySelector('button[aria-label="Type de commit (Conventional Commits)"]')
     const menu = trigger && document.getElementById(trigger.getAttribute('popovertarget'))
@@ -753,7 +753,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await click('button[aria-label="Type de commit (Conventional Commits)"]')
   await check('commit-type-menu-uses-interface-font', `(() => {
     const prefix = document.querySelector('[popover]:popover-open button span')
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     return Boolean(prefix && editor && getComputedStyle(prefix).fontFamily === getComputedStyle(editor).fontFamily)
   })()`)
   await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
@@ -769,23 +769,26 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
   await typeCommitDraft('ajouter le bouton HEAD')
   await pickCommitType('feat')
-  await check('commit-type-prefixes-subject', `document.querySelector('textarea[aria-label="Message de commit"]').value === 'feat: ajouter le bouton HEAD'`)
+  await check('commit-type-prefixes-subject', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'feat: ajouter le bouton HEAD'`)
   await pickCommitType('fix')
-  await check('commit-type-replaces-prefix', `document.querySelector('textarea[aria-label="Message de commit"]').value === 'fix: ajouter le bouton HEAD'`)
+  await check('commit-type-replaces-prefix', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'fix: ajouter le bouton HEAD'`)
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
   })
-  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Description').click()`)
-  await waitFor(client, `document.activeElement?.matches('textarea[aria-label="Message de commit"]')`, 'narrow commit description focus')
+  await delay(80)
+  await evaluate(client, `document.querySelector('input[aria-label="Résumé du commit"]').focus()`)
+  await pressKey('Tab', 'Tab', 9)
+  await waitFor(client, `document.activeElement?.matches('textarea[aria-label="Description (facultative)"]')`, 'narrow commit description focus')
   await client.send('Input.insertText', { text: 'Explication sur petit écran.' })
   await check('commit-description-editable-at-390', `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
-    const bounds = editor.getBoundingClientRect()
-    return editor.value === 'fix: ajouter le bouton HEAD\\n\\nExplication sur petit écran.'
-      && bounds.height >= 90 && bounds.left >= 0 && bounds.right <= innerWidth
+    const subject = document.querySelector('input[aria-label="Résumé du commit"]')
+    const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
+    const bounds = body.getBoundingClientRect()
+    return subject.value === 'fix: ajouter le bouton HEAD' && body.value === 'Explication sur petit écran.'
+      && subject.parentElement === body.parentElement && bounds.height >= 55 && bounds.left >= 0 && bounds.right <= innerWidth
   })()`)
   await check('commit-editor-and-action-visible-at-390', `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     const section = editor.closest('[data-section="commit"]')
     const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
     const visibleBottom = Math.min(innerHeight, section.getBoundingClientRect().bottom)
@@ -797,6 +800,11 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   })
+  await evaluate(client, `(() => {
+    const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(body, '')
+    body.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
   await typeCommitDraft('')
   await screenshot('workspace-diff.png')
   await evaluate(client, `Array.from(document.querySelectorAll('button')).find((item) => item.textContent.trim() === 'Côte à côte')?.click()`)
@@ -968,18 +976,20 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await delay(200)
 
   // The subject counter watches the first line only and warns past 72 chars.
-  const setCommitMessage = (value) => evaluate(client, `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
-    if (!editor) return false
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, ${JSON.stringify(value)})
-    editor.dispatchEvent(new Event('input', { bubbles: true }))
-    return true
-  })()`)
+  const setCommitMessage = async (subject, body = '') => {
+    const changed = await typeCommitDraft(subject)
+    await evaluate(client, `(() => {
+      const field = document.querySelector('textarea[aria-label="Description (facultative)"]')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(body)})
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    return changed
+  }
   const readCounter = () => evaluate(client, `(() => {
     const counter = document.querySelector('[data-role="commit-subject-counter"]')
     return counter ? { text: counter.textContent.trim(), over: counter.dataset.over !== undefined, color: getComputedStyle(counter).color } : null
   })()`)
-  if (!(await setCommitMessage('x'.repeat(43) + '\n\nCorps libre, sans limite de longueur.'))) {
+  if (!(await setCommitMessage('x'.repeat(43), 'Corps libre, sans limite de longueur.'))) {
     throw new Error('commit composer missing for the subject counter')
   }
   const assertCounter = (name, value, detail) => {
