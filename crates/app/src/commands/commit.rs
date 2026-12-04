@@ -1,10 +1,13 @@
 //! Commit and amend commands.
 
+use crate::error::{join_error, store_error};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use beebranch_core::AppError;
 use beebranch_git::commit::{self, CommitConfigView, CommitOptions, CommitOutcome};
 use beebranch_git::session::InvalidationArea;
 use beebranch_git::undo::{self, RestoreMode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::State;
 
 use crate::commands::util::{
@@ -27,6 +30,104 @@ pub struct CommitRequest {
     /// Skip every commit hook for this commit only.
     #[serde(default)]
     pub skip_hooks: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum TemplateMode {
+    #[default]
+    Git,
+    Custom,
+    Off,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitTemplateSettings {
+    mode: TemplateMode,
+    text: String,
+    strip_comments: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitTemplateView {
+    settings: CommitTemplateSettings,
+    effective: String,
+    unreadable: bool,
+}
+
+fn template_key(session: &beebranch_git::session::RepoSession) -> String {
+    let dir = Sha256::digest(
+        session
+            .discovery()
+            .common_dir
+            .as_os_str()
+            .as_encoded_bytes(),
+    );
+    format!("git.commitTemplate.{}", URL_SAFE_NO_PAD.encode(dir))
+}
+
+#[tauri::command]
+pub async fn commit_template(
+    state: State<'_, AppState>,
+    repo_id: String,
+) -> Result<CommitTemplateView, AppError> {
+    let session = state.session(&repo_id)?;
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let settings: CommitTemplateSettings = store
+            .preference(&template_key(&session))
+            .map_err(store_error)?
+            .and_then(|value| serde_json::from_str(&value).ok())
+            .unwrap_or_default();
+        let (raw, unreadable) = match settings.mode {
+            TemplateMode::Git => {
+                match commit::read_template(session.runner(), session.worktree()) {
+                    Ok(value) => (value.unwrap_or_default(), false),
+                    Err(_) => (String::new(), true),
+                }
+            }
+            TemplateMode::Custom => (settings.text.clone(), false),
+            TemplateMode::Off => (String::new(), false),
+        };
+        let effective = if settings.strip_comments {
+            commit::strip_template_comments(session.runner(), session.worktree(), &raw)
+        } else {
+            raw
+        };
+        Ok(CommitTemplateView {
+            settings,
+            effective,
+            unreadable,
+        })
+    })
+    .await
+    .map_err(join_error)?
+}
+
+#[tauri::command]
+pub async fn commit_template_save(
+    state: State<'_, AppState>,
+    repo_id: String,
+    settings: CommitTemplateSettings,
+) -> Result<(), AppError> {
+    let session = state.session(&repo_id)?;
+    if settings.text.len() > 64 * 1024 || settings.text.contains('\0') {
+        return Err(AppError::invalid_input(
+            "Le modèle de commit dépasse les limites de texte.",
+        ));
+    }
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = serde_json::to_string(&settings)
+            .map_err(|error| AppError::internal(error.to_string()))?;
+        store
+            .set_preference(&template_key(&session), &raw)
+            .map_err(store_error)
+    })
+    .await
+    .map_err(join_error)?
 }
 
 #[tauri::command]

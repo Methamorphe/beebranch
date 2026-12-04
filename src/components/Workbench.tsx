@@ -1132,6 +1132,41 @@ export function Workbench({
     })()
   }
 
+  const publishCommitted = async (sha: string) => {
+    const head = repo?.state.head
+    const localBranch = head?.kind === 'branch' ? head.name : head?.kind === 'unborn' ? head.branch : undefined
+    if (!repoId || !localBranch) return
+    const [remote, ...upstreamParts] = head?.kind === 'branch' ? head.upstream?.split('/') ?? [] : []
+    const branch = upstreamParts.join('/')
+    if (!remote || !branch) {
+      const remotes = refs?.remotes ?? []
+      const target = remotes.includes('origin') ? 'origin' : remotes[0]
+      if (target) setPublishTarget({ branch: localBranch, remote: target, remotes, setUpstream: true })
+      return
+    }
+
+    const push = async (): Promise<void> => {
+      setActionError(null)
+      try {
+        await syncPush({ repoId, remote, branch, source: sha })
+        setActionNotice(t('workbench.notice.branchPushed', { branch, remote }))
+        onMutated()
+      } catch (cause) {
+        if (isPushRejection(cause)) {
+          onPushRejected({ repoId, remote, branch, sourceBranch: localBranch })
+        } else {
+          const error = presentError(cause)
+          setActionError({
+            ...error,
+            message: t('commit.panel.pushAfterFailed', { sha: sha.slice(0, 12), message: error.message }),
+            action: { label: t('commit.panel.retryPush'), run: () => { void push() } },
+          })
+        }
+      }
+    }
+    await push()
+  }
+
   const confirmPublish = (choice: PublishChoice) => {
     const target = publishTarget
     setPublishTarget(null)
@@ -2826,6 +2861,10 @@ export function Workbench({
                 onEditFile={(path) => setLocalDiff({ target: 'worktree', path, edit: true })}
                 onShowHistory={(path) => { setFilePath(path); onNavigate('fileHistory') }} />
               <CommitPanel compact repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo}
+                pushDestination={repo.state.head?.kind === 'branch' ? repo.state.head.upstream : undefined}
+                onPublish={(repo.state.head?.kind === 'branch' && (repo.state.head.upstream || refs?.remotes.length)
+                  || repo.state.head?.kind === 'unborn' && repo.state.head.branch && refs?.remotes.length)
+                  ? publishCommitted : undefined}
                 onCommitted={() => { setLocalDiff(null); setComparePath(null) }} />
             </aside> : null}
           </div>

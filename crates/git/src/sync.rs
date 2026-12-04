@@ -323,6 +323,21 @@ pub fn spawn_push<F>(
 where
     F: FnMut(ProcessEvent) + Send + 'static,
 {
+    spawn_push_from(runner, worktree, request, None, operation, on_event)
+}
+
+/// Push an explicit local branch or commit to the requested remote branch.
+pub fn spawn_push_from<F>(
+    runner: &GitRunner,
+    worktree: &Path,
+    request: &PushRequest,
+    source: Option<&str>,
+    operation: &OperationContext,
+    on_event: F,
+) -> Result<RunningCommand, AppError>
+where
+    F: FnMut(ProcessEvent) + Send + 'static,
+{
     validate_remote(&request.remote)?;
     validate_branch(&request.branch)?;
     crate::branches::validate_branch_name(runner, worktree, &request.branch)?;
@@ -346,7 +361,20 @@ where
             request.branch
         ));
     }
-    spec = spec.arg(&request.remote).arg(&request.branch);
+    let refspec = if let Some(source) = source {
+        let local = if [40, 64].contains(&source.len())
+            && source.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            source.to_owned()
+        } else {
+            crate::branches::validate_branch_name(runner, worktree, source)?;
+            format!("refs/heads/{source}")
+        };
+        format!("{local}:refs/heads/{}", request.branch)
+    } else {
+        request.branch.clone()
+    };
+    spec = spec.arg(&request.remote).arg(refspec);
     runner.spawn(&spec, on_event).map_err(AppError::from)
 }
 

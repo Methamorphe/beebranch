@@ -77,6 +77,7 @@ pub struct PullRequest {
     pub strategy: Option<PullStrategy>,
     #[serde(default)]
     pub expected_heads: Option<beebranch_git::preview::PullHeads>,
+    pub expected_local_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -85,6 +86,8 @@ pub struct PushCommandRequest {
     pub repo_id: String,
     pub remote: String,
     pub branch: String,
+    #[serde(default)]
+    pub source: Option<String>,
     #[serde(default)]
     pub set_upstream: bool,
     /// Explicit force push. Must be accompanied by an explicit confirmation.
@@ -376,6 +379,13 @@ pub async fn sync_pull(
             let runner = &runner;
             let worktree = discovery.worktree()?;
             let context = beebranch_git::OperationContext::new(&operation_id, "pull");
+            if let Some(expected) = &request.expected_local_branch {
+                let current = beebranch_git::status::read_status(runner, worktree, Some(0))?.branch.head;
+                if current.as_deref() != Some(expected) {
+                    return Err(AppError::new("git.pull_preview_outdated", ErrorCategory::GitState,
+                        "La branche active a changé avant le pull."));
+                }
+            }
             let before = sync::branch_position(runner, worktree);
             let (source, revision) = match &request.expected_heads {
                 Some(expected) => {
@@ -531,10 +541,11 @@ pub async fn sync_push(
                 force_with_lease,
             };
             let context = beebranch_git::OperationContext::new(&operation_id, "push");
-            let command = sync::spawn_push(
+            let command = sync::spawn_push_from(
                 runner,
                 worktree,
                 &push,
+                request.source.as_deref(),
                 &context,
                 operation_progress(&app, &operation_id, &request.repo_id),
             )?;

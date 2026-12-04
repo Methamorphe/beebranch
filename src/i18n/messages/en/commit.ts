@@ -1,5 +1,16 @@
 const messages = {
   // Commit panel
+  'commit.panel.templateTitle': 'Commit template',
+  'commit.panel.templateUnreadable': 'The configured template could not be read.',
+  'commit.panel.templateGit': 'Use Git configuration',
+  'commit.panel.templateCustom': 'Custom template',
+  'commit.panel.templateOff': 'Disable template',
+  'commit.panel.templateStrip': 'Remove comment lines when inserting',
+  'commit.panel.templateEdit': 'Edit template',
+  'commit.panel.pushAfter': 'Push to {target} after committing',
+  'commit.panel.publishAfter': 'Publish the branch after committing',
+  'commit.panel.pushAfterFailed': 'Commit {sha} created. Push failed: {message}',
+  'commit.panel.retryPush': 'Retry push',
   'commit.panel.title': 'New commit',
   'commit.panel.placeholder': 'Commit summary\n\nDescription (optional)',
   'commit.panel.messageAria': 'Commit message',

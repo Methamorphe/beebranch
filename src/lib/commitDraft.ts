@@ -24,6 +24,10 @@ export function writeCommitDraft(repoId: string, message: string): void {
   listeners.get(repoId)?.forEach((listener) => listener())
 }
 
+export function seedCommitDraft(repoId: string, message: string): void {
+  if (!drafts.has(repoId) && message) writeCommitDraft(repoId, message)
+}
+
 export function subscribeCommitDraft(
   repoId: string,
   listener: Listener,

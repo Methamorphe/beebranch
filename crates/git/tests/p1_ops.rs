@@ -1239,6 +1239,55 @@ fn reviewed_pull_integrates_only_the_fetched_commit() {
 }
 
 #[test]
+fn push_after_commit_can_pin_a_sha_to_a_different_remote_branch() {
+    let (fixture, bare, _peer) = synced_fixture();
+    fixture.commit("a.txt", "publish this\n", "candidate");
+    let source = fixture.rev_parse(&["HEAD"]);
+    fixture.commit("a.txt", "do not publish yet\n", "next");
+    let runner = fixture.runner();
+    let command = sync::spawn_push_from(
+        runner,
+        fixture.path(),
+        &PushRequest {
+            remote: "origin".into(),
+            branch: "review".into(),
+            set_upstream: false,
+            force_with_lease: None,
+        },
+        Some(&source),
+        &beebranch_git::OperationContext::default(),
+        |_| {},
+    )
+    .unwrap();
+    sync::finish(command, SyncKind::Push, || None).unwrap();
+    let output = runner
+        .run(
+            &CommandSpec::new(GitSubcommand::RevParse, bare.path())
+                .args(["--verify", "refs/heads/review"]),
+        )
+        .unwrap()
+        .ensure_success()
+        .unwrap();
+    assert_eq!(output.stdout.text_lossy().trim(), source);
+}
+
+#[test]
+fn commit_template_uses_git_configuration_and_comment_marker() {
+    let fixture = dirty_fixture();
+    fixture.write("my template.txt", "Subject\n; guidance\n# literal\n");
+    fixture.config(&["commit.template", "my template.txt"]);
+    fixture.config(&["core.commentChar", ";"]);
+    let template = commit::read_template(fixture.runner(), fixture.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(template, "Subject\n; guidance\n# literal\n");
+    assert_eq!(
+        commit::strip_template_comments(fixture.runner(), fixture.path(), &template),
+        "Subject\n# literal\n"
+    );
+}
+
+#[test]
 fn pull_strategy_follows_branch_then_pull_then_ff_config() {
     let fixture = dirty_fixture();
     let resolve = |requested: PullStrategy| {

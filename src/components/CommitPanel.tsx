@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { listen } from '@tauri-apps/api/event'
-import { commitConfig, commitCreate, statusGet } from '../ipc/commands'
+import { commitConfig, commitCreate, commitTemplate, saveCommitTemplate, statusGet, type CommitTemplateSettings } from '../ipc/commands'
 import { presentError, type PresentedError } from '../ipc/client'
 import { recoveryFor } from '../lib/errorRecovery'
 import { ErrorNotice } from './ui/ErrorNotice'
 import { useToasts, type ToastInput } from './ui/Toasts'
-import { useCommitDraft } from '../lib/commitDraft'
+import { seedCommitDraft, useCommitDraft } from '../lib/commitDraft'
 import { useI18n, type I18n } from '../i18n'
 import { SUBJECT_LIMIT, subjectRemaining } from '../lib/commitMessage'
 import type { CommitConfigView, OperationProgress, StatusReport } from '../types/git'
@@ -54,17 +54,24 @@ type Props = {
   onUndo?: (expectedId: string) => Promise<unknown>
   /** Close the central file editor after a successful commit; the file list stays. */
   onCommitted?: () => void
+  pushDestination?: string
+  onPublish?: (sha: string) => Promise<void>
   compact?: boolean
 }
 
-export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted, compact = false }: Props) {
+export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted, pushDestination, onPublish, compact = false }: Props) {
   const { t, plural } = useI18n()
   const toasts = useToasts()
   const [message, setMessage] = useCommitDraft(repoId)
   const [amend, setAmend] = useState(false)
+  const [pushAfter, setPushAfter] = useState(false)
   const [keepMessage, setKeepMessage] = useState(false)
   const [allowEmpty, setAllowEmpty] = useState(false)
   const [skipHooks, setSkipHooks] = useState(false)
+  const [template, setTemplate] = useState<Awaited<ReturnType<typeof commitTemplate>> | null>(null)
+  const [templateDraft, setTemplateDraft] = useState<CommitTemplateSettings | null>(null)
+  const [savingTemplate, setSavingTemplate] = useState(false)
+  const [templateError, setTemplateError] = useState<string | null>(null)
   const [config, setConfig] = useState<CommitConfigView | null>(null)
   const [status, setStatus] = useState<StatusReport | null>(null)
   const [error, setError] = useState<PresentedError | null>(null)
@@ -127,6 +134,32 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
   // The limit applies to the subject line only; the body is free-form.
   const remaining = subjectRemaining(message)
 
+  useEffect(() => {
+    let active = true
+    void commitTemplate(repoId).then((value) => {
+      if (!active) return
+      setTemplate(value)
+      seedCommitDraft(repoId, value.effective)
+    }).catch(() => undefined)
+    return () => { active = false }
+  }, [repoId])
+
+  const persistTemplate = async () => {
+    if (!templateDraft) return
+    setSavingTemplate(true)
+    setTemplateError(null)
+    try {
+      await saveCommitTemplate(repoId, templateDraft)
+      const value = await commitTemplate(repoId)
+      setTemplate(value)
+      setTemplateDraft(null)
+    } catch (cause) {
+      setTemplateError(presentError(cause).message)
+    } finally {
+      setSavingTemplate(false)
+    }
+  }
+
   const submit = async () => {
     if (!canSubmit) {
       return
@@ -146,7 +179,7 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
         skipHooks,
       })
       setHookLog([])
-      setMessage('')
+      setMessage(template?.effective ?? '')
       setAmend(false)
       setKeepMessage(false)
       setAllowEmpty(false)
@@ -159,6 +192,8 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
       )
       onMutated()
       onCommitted?.()
+      setPushAfter(false)
+      if (pushAfter && !amend) await onPublish?.(result.data.sha)
     } catch (cause) {
       const body = presentError(cause)
       setRetry(body.retryable ? () => { void submit() } : null)
@@ -228,6 +263,44 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
               {t('commit.panel.skipHooks')}
             </label>
           </div>
+          {template ? (
+            <details className={styles.identity}>
+              <summary>{t('commit.panel.templateTitle')}</summary>
+              {template.unreadable ? <p role="status">{t('commit.panel.templateUnreadable')}</p> : null}
+              {templateDraft ? (
+                <div className={shared.stack}>
+                  <label>
+                    {t('commit.panel.templateTitle')}
+                    <select value={templateDraft.mode} onChange={(event) => {
+                      const mode = event.target.value as CommitTemplateSettings['mode']
+                      setTemplateDraft({ ...templateDraft, mode })
+                    }}>
+                      <option value="git">{t('commit.panel.templateGit')}</option>
+                      <option value="custom">{t('commit.panel.templateCustom')}</option>
+                      <option value="off">{t('commit.panel.templateOff')}</option>
+                    </select>
+                  </label>
+                  {templateDraft.mode === 'custom' ? (
+                    <textarea aria-label={t('commit.panel.templateCustom')} value={templateDraft.text}
+                      onChange={(event) => setTemplateDraft({ ...templateDraft, text: event.target.value })} />
+                  ) : null}
+                  <label className={shared.checkbox}>
+                    <input type="checkbox" checked={templateDraft.stripComments}
+                      onChange={(event) => setTemplateDraft({ ...templateDraft, stripComments: event.target.checked })} />
+                    {t('commit.panel.templateStrip')}
+                  </label>
+                  {templateError ? <p role="alert">{templateError}</p> : null}
+                  <button type="button" className={shared.secondary} disabled={savingTemplate}
+                    onClick={() => void persistTemplate()}>{t('common.save')}</button>
+                  <button type="button" className={shared.secondary} disabled={savingTemplate}
+                    onClick={() => setTemplateDraft(null)}>{t('common.cancel')}</button>
+                </div>
+              ) : (
+                <button type="button" className={shared.secondary}
+                  onClick={() => setTemplateDraft(template.settings)}>{t('commit.panel.templateEdit')}</button>
+              )}
+            </details>
+          ) : null}
           <details className={styles.identity}><summary><ToolbarIcon name="chevron" size={12} /><span>{t('commit.panel.identity')}</span></summary>
           {config ? (
             <div className={shared.stack}>
@@ -266,6 +339,15 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
                     ? plural('commit.panel.createWithFiles.one', 'commit.panel.createWithFiles.other', status.counts.staged)
                     : t('commit.panel.needFiles')}
           </button>
+          {onPublish && !amend ? (
+            <label className={shared.checkbox}>
+              <input type="checkbox" checked={pushAfter} disabled={busy}
+                onChange={(event) => setPushAfter(event.target.checked)} />
+              {pushDestination
+                ? t('commit.panel.pushAfter', { target: pushDestination })
+                : t('commit.panel.publishAfter')}
+            </label>
+          ) : null}
           <p className={styles.shortcutHint}><kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>{t('commit.panel.enterKey')}</kbd> {t('commit.panel.toCommit')}</p>
           {hookLog.length > 0 && (busy || error) ? (
             <div className={styles.hookLog} role="status" aria-live="polite">
