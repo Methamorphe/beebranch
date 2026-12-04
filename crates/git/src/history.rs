@@ -599,6 +599,7 @@ fn run_interactive_plan(
     std::fs::create_dir_all(&directory).map_err(|error| {
         AppError::internal(format!("répertoire de messages de rebase : {error}"))
     })?;
+    let git = shell_quote(&runner.program().path().to_string_lossy());
     let mut todo = String::new();
     let mut acknowledged_pick = false;
     let mut group_base: Option<String> = None;
@@ -632,7 +633,7 @@ fn run_interactive_plan(
                 todo.push_str(&format!("pick {}\n", step.sha));
                 let file = write_message(&directory, index, &message)?;
                 todo.push_str(&format!(
-                    "exec git commit --amend -F {} --cleanup=strip\n",
+                    "exec {git} commit --amend -F {} --cleanup=strip\n",
                     shell_quote(&file)
                 ));
                 acknowledged_pick = true;
@@ -683,7 +684,7 @@ fn run_interactive_plan(
                 if !combined.is_empty() {
                     let file = write_message(&directory, index, &combined.join("\n\n"))?;
                     todo.push_str(&format!(
-                        "exec git commit --amend -F {} --cleanup=strip\n",
+                        "exec {git} commit --amend -F {} --cleanup=strip\n",
                         shell_quote(&file)
                     ));
                 }

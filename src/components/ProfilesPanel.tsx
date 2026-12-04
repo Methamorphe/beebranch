@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { GitExecutableSettings, SparseCheckoutSettings } from './GitEnvironmentSettings'
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
 import { GitBranch, Keyboard, Palette, Settings2, Users, type LucideIcon } from 'lucide-react'
 import { CHECKOUT_STASH_PREFERENCE, isCheckoutStashMode, type CheckoutStashMode } from '../lib/checkoutStash'
@@ -704,6 +705,8 @@ export function ProfilesPanel({
 
         {tab === 'git' ? <>
         <h2 className={p2.cardTitle}>{t('settings.tab.git')}</h2>
+        <GitExecutableSettings />
+        {repoId ? <SparseCheckoutSettings key={repoId} repoId={repoId} onMutated={onMutated} /> : null}
         <div className={p2.setting}>
           <div>
             <strong>{t('settings.pipelineNotify.title')}</strong>

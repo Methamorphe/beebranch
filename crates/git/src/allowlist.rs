@@ -49,6 +49,7 @@ pub enum GitSubcommand {
     Revert,
     Reset,
     Stash,
+    SparseCheckout,
     Worktree,
     Submodule,
     Tag,
@@ -100,6 +101,7 @@ impl GitSubcommand {
             Self::Revert => "revert",
             Self::Reset => "reset",
             Self::Stash => "stash",
+            Self::SparseCheckout => "sparse-checkout",
             Self::Worktree => "worktree",
             Self::Submodule => "submodule",
             Self::Tag => "tag",
@@ -270,6 +272,7 @@ impl GitSubcommand {
             Self::LsFiles => {
                 const {
                     &[
+                        flag("-t"),
                         flag("-z"),
                         flag("--error-unmatch"),
                         flag("--cached"),
@@ -306,6 +309,7 @@ impl GitSubcommand {
             Self::Clone => {
                 const {
                     &[
+                        flag("--sparse"),
                         flag("--progress"),
                         flag("--quiet"),
                         flag("--verbose"),
@@ -705,6 +709,7 @@ impl GitSubcommand {
                     ]
                 }
             }
+            Self::SparseCheckout => const { &[flag("--no-cone"), flag("--stdin")] },
             Self::Stash => {
                 const {
                     &[
