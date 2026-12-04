@@ -380,6 +380,22 @@ export function indexIgnore(
   })
 }
 
+export type CommitTemplateSettings = {
+  mode: 'git' | 'custom' | 'off'
+  text: string
+  stripComments: boolean
+}
+
+export function commitTemplate(repoId: string) {
+  return call<{ settings: CommitTemplateSettings; effective: string; unreadable: boolean }>(
+    'commit_template', { repoId },
+  )
+}
+
+export function saveCommitTemplate(repoId: string, settings: CommitTemplateSettings) {
+  return call<void>('commit_template_save', { repoId, settings })
+}
+
 export function commitConfig(repoId: string): Promise<CommitConfigView> {
   return call<CommitConfigView>('commit_config', { repoId })
 }
@@ -574,6 +590,7 @@ export function syncPull(input: {
   branch: string
   strategy?: PullStrategy
   expectedHeads?: NonNullable<OperationPreview['pullHeads']>
+  expectedLocalBranch?: string
 }): Promise<MutationResult<SyncOutcome>> {
   return trackSync(input.repoId, () => call<MutationResult<SyncOutcome>>('sync_pull', { request: input }))
 }
@@ -582,6 +599,7 @@ export function syncPush(input: {
   repoId: string
   remote: string
   branch: string
+  source?: string
   setUpstream?: boolean
   force?: boolean
   confirmation?: Confirmation

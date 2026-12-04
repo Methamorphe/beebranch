@@ -1,5 +1,16 @@
 const messages = {
   // Commit panel
+  'commit.panel.templateTitle': 'Modèle de commit',
+  'commit.panel.templateUnreadable': 'Le modèle configuré est illisible.',
+  'commit.panel.templateGit': 'Utiliser la configuration Git',
+  'commit.panel.templateCustom': 'Modèle personnalisé',
+  'commit.panel.templateOff': 'Désactiver le modèle',
+  'commit.panel.templateStrip': 'Retirer les commentaires à l’insertion',
+  'commit.panel.templateEdit': 'Modifier le modèle',
+  'commit.panel.pushAfter': 'Pousser vers {target} après le commit',
+  'commit.panel.publishAfter': 'Publier la branche après le commit',
+  'commit.panel.pushAfterFailed': 'Commit {sha} créé. Échec du push : {message}',
+  'commit.panel.retryPush': 'Réessayer le push',
   'commit.panel.title': 'Nouveau commit',
   'commit.panel.placeholder': 'Résumé du commit\n\nDescription (facultative)',
   'commit.panel.messageAria': 'Message de commit',

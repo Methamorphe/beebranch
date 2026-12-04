@@ -54,6 +54,8 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             commands::index::index_discard,
             commands::index::index_ignore,
             commands::commit::commit_config,
+            commands::commit::commit_template,
+            commands::commit::commit_template_save,
             commands::commit::commit_create,
             commands::branches::branch_preflight,
             commands::branches::branch_integration_preview,
