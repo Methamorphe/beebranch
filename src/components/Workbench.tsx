@@ -1617,6 +1617,7 @@ export function Workbench({
             onMutated={onMutated}
             onOpenGitlab={() => onNavigate('gitlab')}
             onOpenGithub={() => onNavigate('github')}
+            onOpenConflicts={() => onNavigate('conflicts')}
             shortcuts={shortcuts}
             shortcutConflict={shortcutConflict}
             onShortcutsChange={onShortcutsChange}

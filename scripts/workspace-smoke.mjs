@@ -1010,6 +1010,47 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   // Clicking a repository tab while settings are open leaves them for the graph.
   await click('button[aria-label="Profils et réglages"]')
   await waitFor(client, `document.querySelector('#settings-panel-appearance') !== null`, 'settings page')
+  // The Git settings expose the sparse preview and a reviewed Gitflow plan.
+  await evaluate(client, `(() => {
+    window.__workflowInvoke = window.__TAURI_INTERNALS__.invoke
+    window.__workflowCalls = []
+    const settings = { enabled: true, production: 'main', integration: 'develop' }
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === 'git_executable') return Promise.resolve({ active: '/usr/bin/git', version: '2.51.0', fallback: false })
+      if (command === 'sparse_view') return Promise.resolve({ enabled: true, rules: ['/*', '!/*/', '/src'] })
+      if (command === 'sparse_preview') return Promise.resolve({ hiddenCount: 2, examples: ['docs/review.md'], collisions: ['docs/draft.md'] })
+      if (command === 'gitflow_view') return Promise.resolve({ settings })
+      if (command === 'gitflow_preview') return Promise.resolve({
+        source: args.source, sourceSha: '3'.repeat(40),
+        steps: [{ branch: 'develop', before: '4'.repeat(40) }],
+      })
+      if (command === 'gitflow_run') {
+        window.__workflowCalls.push(args.action)
+        return Promise.resolve({ data: { settings } })
+      }
+      return window.__workflowInvoke(command, args)
+    }
+    return true
+  })()`)
+  await click('#settings-tab-git')
+  await waitFor(client, `document.body.innerText.includes('/usr/bin/git') && document.querySelector('[aria-label="Gitflow"]') !== null`, 'Git workflow settings')
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Prévisualiser les règles').click()`)
+  await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('docs/draft.md')`, 'sparse collision preview')
+  await check('sparse-collision-disables-apply', `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Enregistrer').disabled`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
+  await evaluate(client, `(() => {
+    const field = [...document.querySelectorAll('[aria-label="Gitflow"] label')].find((label) => label.textContent.trim() === 'Nom de la branche').querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'review')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Démarrer la branche').click()`)
+  await waitFor(client, `window.__workflowCalls.some(({ kind }) => kind === 'start') && [...document.querySelectorAll('[aria-label="Gitflow"] select')].some((select) => select.value === 'feature/review')`, 'Gitflow start')
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Terminer la branche').click()`)
+  await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('4444444444')`, 'Gitflow review')
+  await check('gitflow-finish-waits-for-plan-confirmation', `!window.__workflowCalls.some(({ kind }) => kind === 'finish')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
+  await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__workflowInvoke')
   await click('[aria-label="Dépôts ouverts"] button[aria-current="page"]')
   await waitFor(client, `document.querySelector('#settings-panel-appearance') === null && document.querySelector('canvas') !== null`, 'graph after clicking a repository tab')
   await check('repository-tab-click-leaves-settings', `document.querySelector('#settings-panel-appearance') === null && document.querySelector('canvas') !== null`)
