@@ -772,6 +772,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('commit-type-prefixes-subject', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'feat: ajouter le bouton HEAD'`)
   await pickCommitType('fix')
   await check('commit-type-replaces-prefix', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'fix: ajouter le bouton HEAD'`)
+  await check('commit-description-has-more-room-at-desktop-size', `document.querySelector('textarea[aria-label="Description (facultative)"]').getBoundingClientRect().height >= 56`)
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
   })
@@ -785,7 +786,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
     const bounds = body.getBoundingClientRect()
     return subject.value === 'fix: ajouter le bouton HEAD' && body.value === 'Explication sur petit écran.'
-      && subject.parentElement === body.parentElement && bounds.height >= 40 && bounds.height <= 42 && bounds.left >= 0 && bounds.right <= innerWidth
+      && subject.parentElement === body.parentElement && bounds.height >= 48 && bounds.height <= 50 && bounds.left >= 0 && bounds.right <= innerWidth
   })()`)
   await check('commit-editor-and-action-visible-at-390', `(() => {
     const editor = document.querySelector('input[aria-label="Résumé du commit"]')

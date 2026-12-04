@@ -56,12 +56,12 @@
 
 .messageFields input {
   flex: none;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
   border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .messageFields textarea {
-  min-height: 40px;
+  min-height: 56px;
   border-radius: 0 0 var(--radius) var(--radius);
   resize: vertical;
 }
@@ -71,12 +71,24 @@
   outline-offset: -2px;
 }
 
-.embedded .messageFields {
-  flex: none;
+.embedded .messageFields,
+.embedded .messageFields textarea {
+  flex: 1 0 auto;
 }
 
 .embedded .messageFields textarea {
   resize: none;
+}
+
+@media (max-width: 700px), (max-height: 720px) {
+  .embedded .messageFields,
+  .embedded .messageFields textarea {
+    flex: none;
+  }
+
+  .embedded .messageFields textarea {
+    min-height: 48px;
+  }
 }
 
 .typeMenu,
