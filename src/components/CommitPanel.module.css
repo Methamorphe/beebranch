@@ -87,7 +87,43 @@
   }
 
   .embedded .messageFields textarea {
-    min-height: 48px;
+    min-height: 36px;
+  }
+
+  .compact.embedded {
+    padding-bottom: 6px;
+  }
+
+  .embedded .messageFields input {
+    padding-block: 4px;
+  }
+
+  .embedded .messageTools {
+    margin-top: 2px;
+  }
+
+  .embedded .submitRow {
+    margin-top: 4px;
+  }
+
+  .compact.embedded .submit {
+    min-height: 32px;
+  }
+
+  .embedded .publishText {
+    display: flex;
+    gap: 5px;
+    align-items: baseline;
+    white-space: nowrap;
+  }
+
+  .embedded .publishText > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .embedded .shortcutHint {
+    display: none;
   }
 }
 

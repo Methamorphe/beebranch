@@ -75,7 +75,7 @@
 
 @media (width > 700px) and (height > 720px) {
   .commitSection {
-    max-height: 270px;
+    max-height: 238px;
   }
 }
 
@@ -89,6 +89,11 @@
   }
 
   .fileGroup.commitSection:not([data-collapsed='true']) {
-    min-height: 194px;
+    min-height: 174px;
+    max-height: 174px;
+  }
+
+  .commitSection > .groupHeading {
+    min-height: 28px;
   }
 }

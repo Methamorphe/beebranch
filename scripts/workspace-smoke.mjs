@@ -781,7 +781,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const section = document.querySelector('[data-section="commit"]')
     const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
     const bounds = section.getBoundingClientRect()
-    return bounds.height <= 270 && (${descriptionHeight}) >= 56 && submit.getBoundingClientRect().bottom <= bounds.bottom
+    return bounds.height <= 238 && (${descriptionHeight}) >= 56 && submit.getBoundingClientRect().bottom <= bounds.bottom
   })()`)
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
@@ -796,14 +796,15 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
     const bounds = body.getBoundingClientRect()
     return subject.value === 'fix: ajouter le bouton HEAD' && body.value === 'Explication sur petit écran.'
-      && subject.parentElement === body.parentElement && bounds.height >= 48 && bounds.height <= 50 && bounds.left >= 0 && bounds.right <= innerWidth
+      && subject.parentElement === body.parentElement && bounds.height >= 36 && bounds.height <= 38 && bounds.left >= 0 && bounds.right <= innerWidth
   })()`)
   await check('commit-editor-and-action-visible-at-390', `(() => {
     const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     const section = editor.closest('[data-section="commit"]')
     const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
     const visibleBottom = Math.min(innerHeight, section.getBoundingClientRect().bottom)
-    return editor.getBoundingClientRect().top >= section.getBoundingClientRect().top
+    return section.getBoundingClientRect().height <= 174
+      && editor.getBoundingClientRect().top >= section.getBoundingClientRect().top
       && submit.getBoundingClientRect().bottom <= visibleBottom
   })()`)
   await evaluate(client, `document.querySelectorAll('[data-toasts] button[aria-label="Fermer"]').forEach((button) => button.click())`)
