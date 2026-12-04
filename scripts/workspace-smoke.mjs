@@ -772,7 +772,12 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('commit-type-prefixes-subject', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'feat: ajouter le bouton HEAD'`)
   await pickCommitType('fix')
   await check('commit-type-replaces-prefix', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'fix: ajouter le bouton HEAD'`)
-  await check('commit-description-has-more-room-at-desktop-size', `document.querySelector('textarea[aria-label="Description (facultative)"]').getBoundingClientRect().height >= 56`)
+  const descriptionHeight = `document.querySelector('textarea[aria-label="Description (facultative)"]').getBoundingClientRect().height`
+  await check('commit-description-has-more-room-at-desktop-size', `(${descriptionHeight}) >= 56 && (${descriptionHeight}) <= 122`)
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 2400, height: 1600, deviceScaleFactor: 1, mobile: false,
+  })
+  await check('commit-description-height-is-capped-in-tall-windows', `(${descriptionHeight}) >= 90 && (${descriptionHeight}) <= 122`)
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
   })
