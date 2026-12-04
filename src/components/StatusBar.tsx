@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { ViewId } from '../data/navigation'
 import { operationJournal, refsGet } from '../ipc/commands'
 import { presentError } from '../ipc/client'
-import { formatNumber, useI18n, type I18n, type MessageKey } from '../i18n'
+import { formatDurationMs, formatNumber, useI18n, type I18n, type MessageKey } from '../i18n'
+import { operationElapsedMs } from '../lib/operationDuration'
 import type { OperationRecord, RepoView } from '../types/git'
 import { ActionMenu } from './ActionMenu'
 import type { ToastNotice } from './ui/Toasts'
@@ -182,12 +183,20 @@ export function StatusBar({
         ) : null}
         {journalLoading ? <span className={styles.menuState}>{t('common.loading')}</span> : null}
         {!journalLoading && journal.length === 0 ? <span className={styles.menuState}>{t('shell.statusBar.noRecentOperation')}</span> : null}
-        {journal.map((record) => (
-          <span key={record.id} className={styles.journalRow}>
-            <span>{record.kind}</span>
-            <em data-state={record.state}>{t(OPERATION_STATE_KEYS[record.state])}</em>
-          </span>
-        ))}
+        {journal.map((record) => {
+          const elapsed = operationElapsedMs(record)
+          return (
+            <span key={record.id} className={styles.journalRow}>
+              <span>{record.kind}</span>
+              <span className={styles.journalMeta}>
+                <span className={styles.journalDuration} data-slow={elapsed >= 10_000 ? '' : undefined}>
+                  {formatDurationMs(elapsed)}
+                </span>
+                <em data-state={record.state}>{t(OPERATION_STATE_KEYS[record.state])}</em>
+              </span>
+            </span>
+          )
+        })}
         <button type="button" onClick={() => onNavigate('recovery')}>{t('shell.action.journalAndRecovery')}</button>
       </ActionMenu>
       <span className={styles.srOnly} role="status">

@@ -769,6 +769,29 @@
   font-variant-numeric: tabular-nums;
 }
 
+.activityEntry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activityEntry .entryTitle {
+  flex: 1 1 auto;
+}
+
+.duration {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.duration[data-slow] {
+  color: var(--text);
+  font-weight: 600;
+}
+
 /* Dense list rows: full-bleed, one separator per row, tinted selection
    with the same left accent bar as the history table. */
 .rows {
@@ -1406,6 +1429,8 @@
      shrink to zero, the last one never goes below its min-content. */
   .entry { grid-template-columns:minmax(0,auto) minmax(min-content,1fr); gap:6px; padding:8px; }
   .entry > * { min-width:0; max-width:100%; }
+  .activityEntry { flex-wrap:wrap; }
+  .activityEntry .duration { margin-left:auto; }
   .entryActions { grid-column:2; min-width:0; justify-content:flex-start; }
   .entryMeta { flex-wrap:wrap; gap:4px; white-space:normal; }
   .entryMeta > span, .entryStack .linkButton { min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; text-align:left; }

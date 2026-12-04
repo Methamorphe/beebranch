@@ -409,6 +409,7 @@
 
 .scroll {
   flex: 1;
+  min-width: 0;
   overflow: auto;
   container-type: inline-size;
   font-family: var(--mono);
@@ -417,19 +418,29 @@
   tab-size: 4;
 }
 
-/* Positions the mini-map over the scrollport without entering the flow. */
+.scroll[data-flow='true'] {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* Mini-map sits in a reserved gutter so it never covers the scrollbar. */
 .diffPane {
   position: relative;
   display: flex;
   flex: 1;
   min-height: 0;
   min-width: 0;
+  padding-right: 18px;
+}
+
+.diffPane[data-split-panes='true'] {
+  padding-right: 0;
 }
 
 .minimap {
   position: absolute;
   top: 8px;
-  right: 8px;
+  right: 4px;
   bottom: 8px;
   width: 8px;
   border-radius: 4px;
@@ -447,7 +458,8 @@
 }
 
 /* Word wrap renders rows in the flow: their height is no longer fixed. */
-.wrapped {
+.wrapped,
+.rows.wrapped {
   width: 100%;
   min-width: 0;
 }
@@ -460,6 +472,20 @@
 .wrapped .code {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.wrapped .hunk {
+  width: 100%;
+  min-width: 0;
+  overflow: visible;
+  text-overflow: unset;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  align-items: flex-start;
+}
+
+.wrapped .line {
+  align-items: flex-start;
 }
 
 .document {
@@ -501,8 +527,6 @@
   color: var(--accent-text);
   background: var(--surface-raised);
   white-space: pre;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .lineRow {
@@ -512,13 +536,11 @@
   min-width: 100%;
 }
 
-/* Split columns stay visible side by side: each half is pinned to the
-   scrollport, so a long line is clipped inside its own half instead of
-   pushing the new version off-screen. Inline mode keeps horizontal scroll. */
+/* Word-wrap split: one row, two halves pinned to the scrollport. */
 .lineRow[data-split='true'] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  width: 100cqw;
+  width: 100%;
   min-width: 0;
 }
 
@@ -560,14 +582,14 @@
   background: var(--accent-soft);
 }
 
-.lineRow[data-split='true'] .line {
+.lineRow[data-split='true'] .line,
+.lineRow[data-split='true'] .code {
   min-width: 0;
-  overflow: hidden;
 }
 
-.lineRow[data-split='true'] .code {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.wrapped .lineRow[data-split='true'] .line,
+.wrapped .lineRow[data-split='true'] .code {
+  overflow: visible;
 }
 
 .line {
@@ -596,6 +618,7 @@
 
 .splitHeader {
   display: flex;
+  height: 24px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   color: var(--muted);
@@ -608,7 +631,99 @@
 .splitHeader span {
   flex: 1;
   min-width: 0;
-  padding: 3px 10px 3px 66px;
+  padding: 0 10px 0 66px;
+  line-height: 24px;
+}
+
+/* Two file panes, GitKraken-style: each half scrolls, both stay in sync. */
+.splitBoard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.splitPane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.splitPane + .splitPane {
+  border-left: 1px solid var(--border);
+}
+
+.splitPaneHead {
+  flex: none;
+  height: 24px;
+  padding: 0 10px 0 50px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  background: var(--surface);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  line-height: 24px;
+  text-transform: uppercase;
+}
+
+.splitPaneBody {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 24px;
+  tab-size: 4;
+}
+
+.splitGutter {
+  flex: none;
+  width: 50px;
+  overflow: hidden;
+  border-right: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.splitCode {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.splitInner {
+  width: max-content;
+  min-width: 100%;
+}
+
+.splitInner .lineRow,
+.splitInner .line {
+  width: max-content;
+  min-width: 100%;
+}
+
+.splitInner .code {
+  flex: none;
+  padding-right: 12px;
+}
+
+.splitGutter .line,
+.splitGutter .lineRow {
+  width: 50px;
+}
+
+.splitGutter .hunk {
+  min-width: 0;
+  width: 50px;
+  overflow: hidden;
 }
 
 .splitHeader span + span {
@@ -616,6 +731,15 @@
 }
 
 .lineRow:hover .line {
+  box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--text) 4%, transparent);
+}
+
+.splitInner .lineRow:hover .line {
+  box-shadow: none;
+}
+
+.splitGutter .lineRow:hover .line,
+.splitInner .lineRow:hover .code {
   box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--text) 4%, transparent);
 }
 
@@ -658,7 +782,7 @@
 
 .code {
   flex: 1;
-  padding-right: 24px;
+  padding-right: 12px;
   white-space: pre;
   user-select: text;
 }

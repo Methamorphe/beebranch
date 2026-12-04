@@ -30,7 +30,7 @@ const messages = {
   'editor.save': 'Enregistrer',
   'editor.saveAndStage': 'Enregistrer et indexer',
   'editor.open': 'Éditer ce fichier',
-  'diff.wrap.title': 'Coupe les lignes longues à la largeur du panneau.',
+  'diff.wrap.title': 'Passe les lignes longues à la ligne à la largeur du panneau.',
   'diff.wrap.unavailable':
     'Indisponible au-delà de {limit} lignes : le rendu virtualisé garde des hauteurs fixes.',
   'diff.file.previous': 'Fichier précédent',

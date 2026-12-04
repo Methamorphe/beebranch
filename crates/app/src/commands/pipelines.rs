@@ -2,9 +2,10 @@
 //! active repository, for the toolbar indicator and its detail panel.
 //!
 //! Provider selection is explicit: a repository reports CI for a connected
-//! forge it is linked to. When several links exist, the remote that the
-//! current branch tracks wins; otherwise the forge host matching a Git remote
-//! wins. GitLab remains the deterministic tie-breaker.
+//! forge it is linked to. When several links exist, a forge host that appears
+//! on any fetch remote wins. The current branch's tracking remote is ignored,
+//! so switching upstream does not swap GitLab for GitHub. Equal matches
+//! resolve to GitLab, then GitHub, then Azure.
 
 use beebranch_core::{AppError, HeadState};
 use beebranch_github::{GithubClient, GithubJob, GithubPipeline, RepoRef};
@@ -208,8 +209,6 @@ struct RepoContext {
     sha: Option<String>,
     /// Fetch remotes, used to pick between forges and to associate one.
     remote_urls: Vec<String>,
-    /// Host of the remote the current branch tracks, when there is one.
-    preferred_host: Option<String>,
 }
 
 /// Project metadata of a linked forge repository.
@@ -264,15 +263,15 @@ fn linked_project(state: &AppState, link: &RepoLink) -> LinkedProject {
 
 /// Pick the forge that owns this repository's CI.
 ///
-/// A single link wins. Several links prefer the remote the current branch
-/// tracks, then a host that appears on a fetch remote. Equal matches resolve
-/// to GitLab, then GitHub, then Azure.
+/// A single link wins. Several links prefer a host that appears on any fetch
+/// remote. Equal matches resolve to GitLab, then GitHub, then Azure. The
+/// tracking remote of HEAD is not consulted: CI must stay on the same forge
+/// when the user switches upstream.
 fn choose_provider(
     gitlab: Option<&LinkedProject>,
     github: Option<&LinkedProject>,
     azure: Option<&LinkedProject>,
     remote_hosts: &[String],
-    preferred_host: Option<&str>,
 ) -> Option<Provider> {
     let all = [
         gitlab.map(|project| (Provider::Gitlab, project)),
@@ -285,16 +284,6 @@ fn choose_provider(
     }
     if present.len() == 1 {
         return Some(present[0].0);
-    }
-    if let Some(host) = preferred_host {
-        let hits: Vec<_> = present
-            .iter()
-            .filter(|(_, project)| hosts_match(project, host))
-            .map(|(provider, _)| *provider)
-            .collect();
-        if hits.len() == 1 {
-            return Some(hits[0]);
-        }
     }
     let matched: Vec<_> = present
         .iter()
@@ -350,42 +339,18 @@ async fn repo_context(state: &AppState, repo_id: &str) -> Result<RepoContext, Ap
         sha = refs.head.as_ref().and_then(|head| head.oid.clone());
     }
 
-    let fetch_urls: Vec<_> = refs
+    let remote_urls = refs
         .remote_urls
         .iter()
         .filter(|remote| remote.direction == "fetch")
-        .cloned()
+        .map(|remote| remote.url.clone())
         .collect();
-    let preferred_host = refs
-        .entries
-        .iter()
-        .find(|entry| entry.is_head)
-        .and_then(|entry| entry.upstream.as_deref())
-        .and_then(|upstream| {
-            let short = upstream.trim_start_matches("refs/remotes/");
-            short.split('/').next()
-        })
-        .and_then(|name| {
-            fetch_urls
-                .iter()
-                .find(|remote| remote.name == name)
-                .map(|remote| remote.url.clone())
-        })
-        .and_then(|url| remote_host(&url));
-    let remote_urls = fetch_urls.into_iter().map(|remote| remote.url).collect();
 
     Ok(RepoContext {
         branch,
         sha,
         remote_urls,
-        preferred_host,
     })
-}
-
-fn remote_host(url: &str) -> Option<String> {
-    beebranch_azure::normalize_remote(url)
-        .map(|remote| remote.host)
-        .or_else(|| beebranch_gitlab::normalize_remote(url).map(|remote| remote.host))
 }
 
 /// Hosts of the repository remotes, for [`choose_provider`].
@@ -476,13 +441,7 @@ async fn resolve_provider(
     let azure = azure_link.as_ref().map(|link| linked_project(state, link));
 
     let hosts = remote_hosts(&context.remote_urls);
-    let chosen = choose_provider(
-        gitlab.as_ref(),
-        github.as_ref(),
-        azure.as_ref(),
-        &hosts,
-        context.preferred_host.as_deref(),
-    );
+    let chosen = choose_provider(gitlab.as_ref(), github.as_ref(), azure.as_ref(), &hosts);
     let project = match chosen {
         Some(Provider::Gitlab) => gitlab,
         Some(Provider::Github) => github,
@@ -874,7 +833,6 @@ mod tests {
             branch: Some("release/test".to_owned()),
             sha: Some("ff0c46a".to_owned()),
             remote_urls: vec!["git@gitlab.example.test:team/repo.git".to_owned()],
-            preferred_host: None,
         };
 
         let (provider, linked) = resolve_provider(&state, "repo_1", &context)
@@ -901,20 +859,20 @@ mod tests {
     fn single_link_wins_without_remote_matching() {
         let gitlab = project("gitlab.example.test");
         assert_eq!(
-            choose_provider(Some(&gitlab), None, None, &[], None),
+            choose_provider(Some(&gitlab), None, None, &[]),
             Some(Provider::Gitlab)
         );
         let github = project("github.com");
         assert_eq!(
-            choose_provider(None, Some(&github), None, &[], None),
+            choose_provider(None, Some(&github), None, &[]),
             Some(Provider::Github)
         );
         let azure = project("dev.azure.com");
         assert_eq!(
-            choose_provider(None, None, Some(&azure), &[], None),
+            choose_provider(None, None, Some(&azure), &[]),
             Some(Provider::Azure)
         );
-        assert_eq!(choose_provider(None, None, None, &[], None), None);
+        assert_eq!(choose_provider(None, None, None, &[]), None);
     }
 
     #[test]
@@ -927,7 +885,6 @@ mod tests {
                 Some(&github),
                 None,
                 &["github.com".to_owned()],
-                None
             ),
             Some(Provider::Github)
         );
@@ -937,7 +894,6 @@ mod tests {
                 Some(&github),
                 None,
                 &["gitlab.example.test".to_owned()],
-                None
             ),
             Some(Provider::Gitlab)
         );
@@ -948,7 +904,6 @@ mod tests {
                 Some(&github),
                 None,
                 &["example.org".to_owned()],
-                None
             ),
             Some(Provider::Gitlab)
         );
@@ -958,20 +913,19 @@ mod tests {
                 Some(&github),
                 None,
                 &["github.com".to_owned(), "gitlab.example.test".to_owned()],
-                None
             ),
             Some(Provider::Gitlab)
         );
         let azure = project("dev.azure.com");
+        // Both remotes match: GitLab wins. Tracking Azure must not flip it.
         assert_eq!(
             choose_provider(
                 Some(&gitlab),
                 None,
                 Some(&azure),
                 &["gitlab.example.test".to_owned(), "dev.azure.com".to_owned()],
-                Some("dev.azure.com")
             ),
-            Some(Provider::Azure)
+            Some(Provider::Gitlab)
         );
     }
 }

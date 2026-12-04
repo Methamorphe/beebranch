@@ -371,7 +371,10 @@ const messages = {
   'ops.activity.emptyTitle': 'Aucune activité',
   'ops.activity.emptyBody':
     'Les actions apparaissent ici dès qu’une commande est exécutée.',
-  'ops.activity.duration': '{ms} ms',
+  'ops.activity.durationMs': '{ms} ms',
+  'ops.activity.durationSeconds': '{value} s',
+  'ops.activity.durationMinutes': '{minutes} min {seconds} s',
+  'ops.activity.durationHours': '{hours} h {minutes} min',
   'ops.activity.ok': 'ok',
   'ops.sync.noImplicitForce': 'aucun force push implicite',
   'ops.sync.fetchAll': 'Fetch tout',

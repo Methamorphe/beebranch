@@ -115,6 +115,24 @@
   font-size: 11px;
 }
 
+.journalMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.journalDuration {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.journalDuration[data-slow] {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .journalRow em {
   flex: none;
   color: var(--muted);

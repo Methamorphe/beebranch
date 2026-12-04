@@ -84,7 +84,6 @@ import type {
   RefsSnapshot,
   RepoView,
   StashEntry,
-  UndoEntry,
   Workspace,
 } from '../types/git'
 import { matchGraphCommits, stepGraphFind } from '../lib/graphFind'
@@ -193,8 +192,6 @@ type Props = {
   onMutated: () => void
   /** Undo the latest operation, or only `expectedId` when it is still the latest. */
   onUndo: (expectedId?: string) => Promise<unknown>
-  /** Next operation to undo, so a panel can offer to undo its own action only. */
-  undoTop?: UndoEntry | null
   onNavigate: (view: ViewId) => boolean
   onRegisterNavigationGuard: (guard: (() => boolean) | null) => void
   gitlabConnected: boolean
@@ -330,7 +327,6 @@ export function Workbench({
   onOpenRepo,
   onMutated,
   onUndo,
-  undoTop = null,
   onNavigate,
   onRegisterNavigationGuard,
   gitlabConnected,
@@ -1100,7 +1096,6 @@ export function Workbench({
     if (view === 'diff') {
       onOpenDiff({ target: 'commit', base: sha, path: diffRequest?.path })
     }
-    setActionNotice(t('workbench.notice.amended', { sha: sha.slice(0, 10) }))
     onMutated()
   }
 
@@ -1921,6 +1916,7 @@ export function Workbench({
       branch={repo.state.head?.kind === 'branch' ? repo.state.head.name : null}
       onClose={() => setAmendTarget(null)}
       onAmended={handleAmended}
+      onUndo={onUndo}
     />
   ) : null
 
@@ -2851,7 +2847,7 @@ export function Workbench({
             /> : showWorktree ? <aside className={styles.worktreePanel} aria-label={t('workbench.inspector.worktreeAriaLabel')}>
               <div className={styles.worktreeHeading}><strong>{t('common.files')}</strong><span>{repo.state.head?.kind === 'branch' ? repo.state.head.name : 'HEAD'}</span><button type="button" data-frame="icon" data-kind="close" aria-label={t('workbench.inspector.closeWorktreeAriaLabel')} onClick={() => { setWorktreeSelected(false); setLocalDiff(null) }}><ToolbarIcon name="x" size={14} /></button></div>
               <RepoStatus repoId={repoId} generation={generation} locks={repo.locks}
-                selectedPath={localDiff?.path} onSelectDiff={setLocalDiff} onMutated={onMutated}
+                selectedPath={localDiff?.path} selectedStaged={localDiff?.target === 'index'} onSelectDiff={setLocalDiff} onMutated={onMutated}
                 onNavigate={(target) => {
                   if (target === 'conflicts' || target === 'stash') openHistoryTool(target)
                   else if (target === 'commit') openWorktree()
@@ -2859,7 +2855,8 @@ export function Workbench({
                 }}
                 onEditFile={(path) => setLocalDiff({ target: 'worktree', path, edit: true })}
                 onShowHistory={(path) => { setFilePath(path); onNavigate('fileHistory') }} />
-              <CommitPanel compact repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo} undoTop={undoTop} />
+              <CommitPanel compact repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo}
+                onCommitted={() => { setLocalDiff(null); setComparePath(null) }} />
             </aside> : null}
           </div>
         ) : null}

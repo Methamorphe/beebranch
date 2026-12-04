@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { operationJournal, recoveryList, undoAcknowledge, undoFailed } from '../ipc/commands'
 import { errorMessage } from '../ipc/client'
-import { dateFromSeconds, formatDateTime, t, useI18n } from '../i18n'
+import { dateFromSeconds, formatDateTime, formatDurationMs, t, useI18n } from '../i18n'
+import { operationElapsedMs } from '../lib/operationDuration'
 import { undoActionLabel } from '../lib/undoLabel'
 import type { OperationRecord, RecoveryItem, UndoEntry } from '../types/git'
 import shared from './p1.module.css'
@@ -182,6 +183,7 @@ export function RecoveryPanel({ onOpenRepo }: Props) {
                 </span>
                 <span className={shared.mono}>
                   {formatDateTime(dateFromSeconds(record.updatedAt))}
+                  {` · ${formatDurationMs(operationElapsedMs(record))}`}
                   {record.repoPath ? ` · ${record.repoPath}` : ''}
                   {record.detail ? ` · ${record.detail}` : ''}
                 </span>

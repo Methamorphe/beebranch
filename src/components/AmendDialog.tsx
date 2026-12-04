@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { commitCreate, commitGet, refsGet } from '../ipc/commands'
 import { presentError, type PresentedError } from '../ipc/client'
 import { ErrorNotice } from './ui/ErrorNotice'
+import { useToasts } from './ui/Toasts'
+import { showCommitCreatedToast } from './CommitPanel'
 import { useI18n } from '../i18n'
 import { SUBJECT_LIMIT, subjectRemaining } from '../lib/commitMessage'
 import type { CommitDetail } from '../types/git'
@@ -20,6 +22,7 @@ type Props = {
   branch: string | null
   onClose: () => void
   onAmended: (sha: string) => void
+  onUndo?: (expectedId: string) => Promise<unknown>
 }
 
 /**
@@ -35,8 +38,10 @@ export function AmendDialog({
   branch,
   onClose,
   onAmended,
+  onUndo,
 }: Props) {
   const { t, plural } = useI18n()
+  const toasts = useToasts()
   const [detail, setDetail] = useState<CommitDetail | null>(null)
   const [message, setMessage] = useState('')
   const [loading, setLoading] = useState(true)
@@ -100,6 +105,12 @@ export function AmendDialog({
         amend: true,
         keepMessage,
       })
+      showCommitCreatedToast(
+        toasts,
+        t,
+        { sha: result.data.sha, signed: result.data.signed, undoId: result.undoId, amend: true },
+        onUndo,
+      )
       onAmended(result.data.sha)
     } catch (cause) {
       setError(presentError(cause))

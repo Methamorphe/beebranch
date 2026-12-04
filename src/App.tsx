@@ -49,7 +49,6 @@ import {
   repoRefresh,
   redoApply,
   stashList,
-  syncFetch,
   syncFetchAll,
   syncPull,
   syncPush,
@@ -59,6 +58,7 @@ import {
   updateInstall,
   workspaceAddRepo,
   workspaceList,
+  workspaceRemoveRepo,
 } from './ipc/commands'
 import { useRepoEvents } from './hooks/useRepoEvents'
 import { useShortcuts } from './hooks/useShortcuts'
@@ -240,6 +240,9 @@ export default function App() {
       // The offer replaces the generic "done" notice of the action itself.
       toasts.dismiss('workbench-notice')
       toasts.dismiss('repobar-notice')
+      // The composer / amend dialog already announce SHA, copy and undo. A later
+      // journal tick must not swap that card for the generic "done" line.
+      if (newest.kind === 'commit' || newest.kind === 'commit.amend') return
       toasts.show({
         channel: 'undo-offer',
         tone: 'success',
@@ -881,6 +884,52 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [favourites, openFavourite])
 
+  const dropUnavailableWorkspaceRepos = useCallback(
+    async (workspaceId: string, entries: Workspace['repos']) => {
+      if (entries.length === 0) return
+      setError(null)
+      try {
+        let updated: Workspace | null = null
+        for (const entry of entries) {
+          updated = await workspaceRemoveRepo(workspaceId, entry.path)
+        }
+        if (updated) {
+          const next = updated
+          const current = workspacesRef.current
+          replaceWorkspaces(
+            current.some((item) => item.id === next.id)
+              ? current.map((item) => (item.id === next.id ? next : item))
+              : current,
+          )
+        }
+        setNotice(t('shell.workspace.droppedUnavailable'))
+      } catch (cause) {
+        setError(presentError(cause))
+      }
+    },
+    [replaceWorkspaces, setError, setNotice],
+  )
+
+  const reportUnavailableWorkspaceRepos = useCallback(
+    (workspaceId: string, entries: Workspace['repos'], message: string, remediation: string) => {
+      if (entries.length === 0) return
+      setError({
+        message,
+        remediation,
+        detail: entries.map((entry) => entry.path).join('\n'),
+        code: 'workspace.unavailable',
+        retryable: false,
+        action: {
+          label: t('shell.workspace.dropUnavailable'),
+          run: () => {
+            void dropUnavailableWorkspaceRepos(workspaceId, entries)
+          },
+        },
+      })
+    },
+    [dropUnavailableWorkspaceRepos, setError],
+  )
+
   /**
    * Replace the open tabs with the repositories of a workspace, in the order
    * the workspace stores them. A repository that already has a tab keeps it;
@@ -924,7 +973,7 @@ export default function App() {
             toOpen.push(entry)
           }
         }
-        const failures: string[] = []
+        const failures: Workspace['repos'] = []
         const opened = await Promise.all(
           toOpen.map(async (entry) => {
             try {
@@ -933,18 +982,26 @@ export default function App() {
                 view: await repoOpen(entry.path),
               }
             } catch {
-              failures.push(entry.name ?? entry.path)
+              failures.push(entry)
               return null
             }
           }),
         )
+        const unavailableList = failures
+          .map((entry) => entry.name ?? entry.path)
+          .join(', ')
         // Never tear down a working tab set to land on an empty, broken one.
         if (
           wanted.size > 0 &&
           reusable.size === 0 &&
           opened.every((entry) => entry === null)
         ) {
-          setError(t('shell.workspace.noneOpened', { name: target.name }))
+          reportUnavailableWorkspaceRepos(
+            target.id,
+            failures,
+            t('shell.workspace.noneOpened', { name: target.name }),
+            t('shell.workspace.unavailable', { list: unavailableList }),
+          )
           return
         }
         const byPath = new Map(reusable)
@@ -1014,7 +1071,12 @@ export default function App() {
           setNotice(plural('shell.workspace.kept.one', 'shell.workspace.kept.other', kept.length))
         }
         if (failures.length > 0) {
-          setError(t('shell.workspace.unavailable', { list: failures.join(', ') }))
+          reportUnavailableWorkspaceRepos(
+            target.id,
+            failures,
+            t('shell.workspace.unavailable', { list: unavailableList }),
+            t('shell.workspace.unavailableHint'),
+          )
         }
       } catch (cause) {
         setError(presentError(cause))
@@ -1022,7 +1084,15 @@ export default function App() {
         setSwitching(false)
       }
     },
-    [repos, switching, rememberWorkspaceRepo, reloadRecent, upsert, view],
+    [
+      repos,
+      switching,
+      rememberWorkspaceRepo,
+      reloadRecent,
+      upsert,
+      view,
+      reportUnavailableWorkspaceRepos,
+    ],
   )
 
   /** Opens and clones stay out of every workspace until one is chosen again. */
@@ -1537,7 +1607,7 @@ export default function App() {
         unavailableReason: t('shell.palette.unavailable.repo'),
         run: () => {
           if (repoId) {
-            void syncFetch(repoId, 'origin')
+            void syncFetchAll(repoId)
               .then(() => refresh())
               .catch((cause) => setError(presentError(cause)))
           }
@@ -1938,7 +2008,6 @@ export default function App() {
                 onOpenDiff={openDiff}
                 onOpenRepo={(path) => void openRepo(path)}
                 onMutated={() => void refresh()}
-                undoTop={undoState?.undo ?? null}
                 onUndo={(expectedId) => performUndo('undo', expectedId)}
                 onNavigate={navigate}
                 onRegisterNavigationGuard={registerNavigationGuard}

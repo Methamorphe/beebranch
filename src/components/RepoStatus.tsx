@@ -41,12 +41,34 @@ type Props = {
   onEditFile: (path: string) => void
   onShowHistory: (path: string) => void
   selectedPath?: string
+  /** When set with `selectedPath`, only that side of a partially staged file is highlighted. */
+  selectedStaged?: boolean
 }
 
 const MAX_ROWS = 500
 
 function entrySelectionKey(staged: boolean, path: string): string {
   return `${staged ? 'index' : 'worktree'}:${path}`
+}
+
+/**
+ * The file that should stay selected after `path` leaves this list: the one
+ * below, or the one above if this was the last row.
+ */
+function neighbourInGroup(
+  rows: Array<{ kind: string; entry?: StatusEntry; staged?: boolean }>,
+  path: string,
+  staged: boolean,
+): { entry: StatusEntry; staged: boolean } | null {
+  const files: { entry: StatusEntry; staged: boolean }[] = []
+  for (const row of rows) {
+    if (row.kind !== 'file' || !row.entry || row.staged !== staged) continue
+    if (row.entry.kind === 'unmerged' || row.entry.kind === 'ignored') continue
+    files.push({ entry: row.entry, staged: row.staged })
+  }
+  const index = files.findIndex((row) => row.entry.path === path)
+  if (index < 0) return null
+  return files[index + 1] ?? files[index - 1] ?? null
 }
 
 /** Files the group header can select: the ones actually listed, not the overflow. */
@@ -198,6 +220,7 @@ export function RepoStatus({
   onEditFile,
   onShowHistory,
   selectedPath,
+  selectedStaged,
 }: Props) {
   const { t, plural } = useI18n()
   const [status, setStatus] = useState<StatusReport | null>(null)
@@ -597,24 +620,40 @@ export function RepoStatus({
   const entryPaths = (entry: StatusEntry): string[] =>
     entry.origPath ? [entry.origPath, entry.path] : [entry.path]
 
-  const stage = (entry: StatusEntry) => {
+  const followAfterMove = (
+    entry: StatusEntry,
+    fromStaged: boolean,
+    follow: { entry: StatusEntry; staged: boolean } | null,
+  ) => {
+    if (follow) {
+      select(follow.entry, follow.staged)
+      return
+    }
+    select(entry, !fromStaged)
+  }
+
+  const stage = async (entry: StatusEntry) => {
+    const follow = neighbourInGroup(navRowsRef.current, entry.path, false)
     markFlash(entryPaths(entry))
-    return run(null, () =>
+    const ok = await run(null, () =>
       indexStage(
         repoId,
         entryPaths(entry).map((path) => ({ path, hunks: [] })),
       ),
     )
+    if (ok) followAfterMove(entry, false, follow)
   }
 
-  const unstage = (entry: StatusEntry) => {
+  const unstage = async (entry: StatusEntry) => {
+    const follow = neighbourInGroup(navRowsRef.current, entry.path, true)
     markFlash(entryPaths(entry))
-    return run(null, () =>
+    const ok = await run(null, () =>
       indexUnstage(
         repoId,
         entryPaths(entry).map((path) => ({ path, hunks: [] })),
       ),
     )
+    if (ok) followAfterMove(entry, true, follow)
   }
 
   const requestDiscard = async (selected: StatusEntry[]) => {
@@ -1204,7 +1243,7 @@ export function RepoStatus({
         style={depth > 0 ? { paddingLeft: 10 + depth * 12 } : undefined}
         data-nav-key={selectionKey}
         tabIndex={entry.kind === 'ignored' ? -1 : undefined}
-        data-selected={entry.path === selectedPath} data-checked={selectedKeys.has(selectionKey)} data-flash={flashPaths.has(entry.path)}
+        data-selected={entry.path === selectedPath && staged === Boolean(selectedStaged)} data-checked={selectedKeys.has(selectionKey)} data-flash={flashPaths.has(entry.path)}
         data-menu={fileMenu?.kind === 'many'
           ? selectedKeys.has(selectionKey)
           : fileMenu?.kind === 'one' && fileMenu.entry.path === entry.path && fileMenu.staged === staged}

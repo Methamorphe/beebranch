@@ -6,7 +6,7 @@ import {
   clearActivity,
   subscribeActivity,
 } from '../lib/activity'
-import { useI18n } from '../i18n'
+import { formatDurationMs, formatNumber, useI18n } from '../i18n'
 import p2 from './p2.module.css'
 
 type Props = {
@@ -117,7 +117,11 @@ export function ActivityPanel({ repoId }: Props) {
           ) : (
             <div className={p2.rows}>
               {entries.map((entry) => (
-                <div key={entry.id} className={p2.entry}>
+                <div
+                  key={entry.id}
+                  className={`${p2.entry} ${p2.activityEntry}`}
+                  data-extended={extended && activityScope(entry) === 'repository' ? '' : undefined}
+                >
                   <span
                     className={p2.dot}
                     data-tone={entry.outcome === 'failed' ? 'bad' : 'good'}
@@ -128,12 +132,15 @@ export function ActivityPanel({ repoId }: Props) {
                     })}
                   </span>
                   <span className={`${p2.mono} ${p2.entryTitle}`}>{entry.command}</span>
-                  <span className={p2.spacer} />
                   {extended && activityScope(entry) === 'repository' ? (
                     <span className={`${p2.meta} ${p2.mono}`}>{entry.repoId?.slice(0, 12)}</span>
                   ) : null}
-                  <span className={`${p2.count} ${p2.tabnum}`}>
-                    {t('ops.activity.duration', { ms: String(entry.durationMs) })}
+                  <span
+                    className={`${p2.duration} ${p2.tabnum}`}
+                    data-slow={entry.durationMs >= 10_000 ? '' : undefined}
+                    title={t('ops.activity.durationMs', { ms: formatNumber(entry.durationMs) })}
+                  >
+                    {formatDurationMs(entry.durationMs)}
                   </span>
                   {entry.outcome === 'failed' ? (
                     <span className={`${p2.chip} ${p2.chipBad}`}>{entry.code ?? 'error'}</span>
