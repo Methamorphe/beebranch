@@ -259,6 +259,9 @@ const messages = {
   'shell.pipeline.open': 'Ouvrir sur {provider}',
   'shell.pipeline.loadError': 'Pipelines indisponibles.',
 
+  'shell.statusBar.lastFetch': 'Dernier fetch à {time}',
+  'shell.statusBar.noRecentFetch': 'Fetch en attente',
+  'shell.statusBar.fetchRetry': 'Nouvelle tentative prévue',
   'shell.statusBar.aria': 'État du dépôt',
   'shell.statusBar.chooseBranch': 'Choisir une branche · {name}',
   'shell.statusBar.checkoutPending': 'checkout {name}…',

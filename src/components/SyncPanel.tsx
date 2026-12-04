@@ -3,12 +3,10 @@ import { listen } from '@tauri-apps/api/event'
 import {
   operationCancel,
   preferenceGet,
-  preferenceSet,
   refsGet,
   statusGet,
   syncFetch,
   syncFetchAll,
-  syncPull,
   syncPush,
 } from '../ipc/commands'
 import { errorDetail, presentError, type PresentedError } from '../ipc/client'
@@ -22,7 +20,9 @@ import {
   isAutoFetchOption,
   saveAutoFetchMinutes,
 } from '../lib/autoFetch'
-import { useI18n, type MessageKey } from '../i18n'
+import { useI18n } from '../i18n'
+import { preparePull } from '../lib/reviewedPull'
+import { PULL_STRATEGIES, savePullStrategy, usePullStrategy } from '../lib/pullStrategy'
 import type {
   OperationProgress,
   OperationStarted,
@@ -43,15 +43,6 @@ type Props = {
   onPushRejected: (rejection: PushRejection) => void
 }
 
-const STRATEGIES: { value: PullStrategy; labelKey: MessageKey }[] = [
-  { value: 'auto', labelKey: 'ops.sync.strategy.auto' },
-  { value: 'ffOnly', labelKey: 'ops.sync.strategy.ffOnly' },
-  { value: 'rebase', labelKey: 'ops.sync.strategy.rebase' },
-  { value: 'merge', labelKey: 'ops.sync.strategy.merge' },
-]
-
-const PULL_STRATEGY_PREFERENCE = 'git.pullStrategy'
-
 export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Props) {
   const { t } = useI18n()
   const confirmOperation = useOperationConfirm()
@@ -62,7 +53,7 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
   const [branch, setBranch] = useState('')
   const [branchDirty, setBranchDirty] = useState(false)
   const [remoteDirty, setRemoteDirty] = useState(false)
-  const [strategy, setStrategy] = useState<PullStrategy>('auto')
+  const strategy = usePullStrategy()
   const [setUpstream, setSetUpstream] = useState(false)
   const [force, setForce] = useState(false)
   const [pendingForce, setPendingForce] = useState(false)
@@ -143,14 +134,6 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
     kind: 'fetch' | 'fetchAll' | 'pull' | 'push',
     { alreadyConfirmed = false } = {},
   ) => {
-    if (kind === 'pull') {
-      const confirmed = await confirmOperation({
-        title: t('workbench.operationPreview.title.pull', { branch, remote }),
-        confirmLabel: t('workbench.operationPreview.action.pull'),
-        operation: { kind, remote, branch },
-      })
-      if (!confirmed) return
-    }
     if (kind === 'push' && !alreadyConfirmed) {
       if (!(await confirmPush({ repoId, remote, branch }))) return
     }
@@ -181,11 +164,15 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
         onMutated()
         return
       }
+      const executePull = kind === 'pull'
+        ? await preparePull({ repoId, remote, branch, strategy }, confirmOperation)
+        : null
+      if (kind === 'pull' && !executePull) return
       const result =
         kind === 'fetch'
           ? await syncFetch(repoId, remote)
-          : kind === 'pull'
-            ? await syncPull({ repoId, remote, branch, strategy })
+          : executePull
+            ? await executePull()
             : await syncPush({
                 repoId,
                 remote,
@@ -194,6 +181,7 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
                 force,
                 confirmation: force ? { acknowledged: true } : undefined,
               })
+      if (!result) return
       setOutcome(result.data)
       if (result.data.output) {
         setLog((current) => [...current, result.data.output])
@@ -223,17 +211,10 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([
-      preferenceGet(PULL_STRATEGY_PREFERENCE),
-      preferenceGet(AUTO_FETCH_PREFERENCE),
-    ])
-      .then(([savedStrategy, savedAutoFetch]) => {
+    void preferenceGet(AUTO_FETCH_PREFERENCE)
+      .then((savedAutoFetch) => {
         if (cancelled) {
           return
-        }
-        const known = STRATEGIES.some((entry) => entry.value === savedStrategy)
-        if (known && savedStrategy) {
-          setStrategy(savedStrategy as PullStrategy)
         }
         if (isAutoFetchOption(savedAutoFetch)) {
           setAutoFetch(savedAutoFetch)
@@ -255,9 +236,8 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
   }
 
   const saveStrategy = async (value: PullStrategy) => {
-    setStrategy(value)
     try {
-      await preferenceSet(PULL_STRATEGY_PREFERENCE, value)
+      await savePullStrategy(value)
     } catch (cause) {
       setError(presentError(cause))
     }
@@ -410,7 +390,7 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
                 onChange={(event) => void saveStrategy(event.target.value as PullStrategy)}
                 aria-label={t('ops.sync.strategyAria')}
               >
-                {STRATEGIES.map((option) => (
+                {PULL_STRATEGIES.map((option) => (
                   <option key={option.value} value={option.value}>
                     {t(option.labelKey)}
                   </option>

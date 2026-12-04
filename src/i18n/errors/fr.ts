@@ -90,6 +90,7 @@ const errors = {
     remediation:
       "Lisez le motif dans les détails : une branche protégée ou un hook peut bloquer l'envoi.",
   },
+  'git.pull_preview_outdated': { message: 'Le dépôt a changé depuis l’aperçu du pull.', remediation: 'Relancez le pull pour revoir les changements.' },
   'git.pull_stash_restore_failed': {
     message: 'Pull terminé, mais les modifications locales restent dans le stash {sha}.',
     remediation: 'Résolvez les conflits ou terminez l’opération en cours, puis vérifiez le stash avant de le réappliquer.',

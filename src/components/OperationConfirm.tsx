@@ -17,6 +17,7 @@ import styles from './OperationConfirm.module.css'
 export type ConfirmOperation = (request: {
   title: string
   operation: PreviewOperation
+  preview?: OperationPreview
   confirmLabel?: string
   tone?: 'primary' | 'danger'
 }) => Promise<boolean>
@@ -203,19 +204,20 @@ export function OperationConfirmProvider({ repoId, store, children }: Props) {
         title: request.title,
         confirmLabel: request.confirmLabel,
         tone: request.tone ?? 'primary',
-        preview: null,
+        preview: request.preview ?? null,
         error: null,
-        busy: true,
+        busy: !request.preview,
       })
+      if (request.preview) return promise
       operationPreview({ repoId, operation: request.operation })
         .then((preview) =>
           setPending((current) =>
-            current ? { ...current, preview, busy: false } : current,
+            current && resolveRef.current === resolve ? { ...current, preview, busy: false } : current,
           ),
         )
         .catch((cause) =>
           setPending((current) =>
-            current ? { ...current, error: errorMessage(cause), busy: false } : current,
+            current && resolveRef.current === resolve ? { ...current, error: errorMessage(cause), busy: false } : current,
           ),
         )
       return promise

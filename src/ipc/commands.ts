@@ -536,19 +536,36 @@ export function branchIntegrationStart(input: {
   )
 }
 
+const pendingSync = new Map<string, number>()
+
+export function syncInProgress(repoId: string): boolean {
+  return pendingSync.has(repoId)
+}
+
+async function trackSync<T>(repoId: string, run: () => Promise<T>): Promise<T> {
+  pendingSync.set(repoId, (pendingSync.get(repoId) ?? 0) + 1)
+  try {
+    return await run()
+  } finally {
+    const remaining = (pendingSync.get(repoId) ?? 1) - 1
+    if (remaining > 0) pendingSync.set(repoId, remaining)
+    else pendingSync.delete(repoId)
+  }
+}
+
 export function syncFetch(repoId: string, remote: string): Promise<MutationResult<SyncOutcome>> {
-  return call<MutationResult<SyncOutcome>>('sync_fetch', {
+  return trackSync(repoId, () => call<MutationResult<SyncOutcome>>('sync_fetch', {
     request: { repoId, remote },
-  })
+  }))
 }
 
 /** Fetch every remote; one failing remote does not abort the others. */
 export function syncFetchAll(
   repoId: string,
 ): Promise<MutationResult<RemoteFetchOutcome[]>> {
-  return call<MutationResult<RemoteFetchOutcome[]>>('sync_fetch_all', {
+  return trackSync(repoId, () => call<MutationResult<RemoteFetchOutcome[]>>('sync_fetch_all', {
     request: { repoId },
-  })
+  }))
 }
 
 export function syncPull(input: {
@@ -556,8 +573,9 @@ export function syncPull(input: {
   remote: string
   branch: string
   strategy?: PullStrategy
+  expectedHeads?: NonNullable<OperationPreview['pullHeads']>
 }): Promise<MutationResult<SyncOutcome>> {
-  return call<MutationResult<SyncOutcome>>('sync_pull', { request: input })
+  return trackSync(input.repoId, () => call<MutationResult<SyncOutcome>>('sync_pull', { request: input }))
 }
 
 export function syncPush(input: {

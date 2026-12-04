@@ -340,7 +340,9 @@ const messages = {
   'ops.refs.notice.tagPushed': 'Tag poussé.',
 
   // Synchronisation
-  'ops.sync.strategy.auto': 'pull.rebase (auto)',
+  'ops.sync.strategy.auto': 'Config Git',
+  'ops.sync.strategy.ffOrMerge': 'Avance rapide ou fusion',
+  'ops.sync.toolbarPullStrategy': 'Stratégie de pull · {strategy}',
   'ops.sync.strategy.ffOnly': 'ff-only',
   'ops.sync.strategy.rebase': 'rebase',
   'ops.sync.strategy.merge': 'merge',

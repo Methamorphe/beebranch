@@ -1127,6 +1127,34 @@ fn pull_leaves_stash_untouched_while_merge_conflicts_are_pending() {
 }
 
 #[test]
+fn reviewed_pull_integrates_only_the_fetched_commit() {
+    let (fixture, _bare, peer) = synced_fixture();
+    let peer = peer.path().join("peer");
+    push_peer_file(&fixture, &peer, "remote.txt", "reviewed\n");
+    fixture.run(GitSubcommand::Fetch, &["origin"], &[]);
+    let runner = fixture.runner();
+    let reviewed = beebranch_git::preview::pull_heads(runner, fixture.path(), "origin", "main")
+        .expect("reviewed heads");
+    push_peer_file(&fixture, &peer, "remote.txt", "unreviewed\n");
+    std::fs::write(fixture.path().join("draft.txt"), "keep\n").unwrap();
+
+    let result = sync::pull(
+        runner,
+        &fixture.discover(),
+        ".",
+        &reviewed.remote,
+        PullStrategy::FfOnly,
+        &beebranch_git::OperationContext::default(),
+        |spec| sync::finish(runner.spawn(spec, |_| {})?, SyncKind::Pull, || None),
+    )
+    .expect("local pull accepts the reviewed SHA");
+
+    assert_eq!(fixture.rev_parse(&["HEAD"]), reviewed.remote);
+    assert_eq!(file_content(&fixture, "HEAD:remote.txt"), "reviewed\n");
+    assert!(result.local_changes_restored);
+}
+
+#[test]
 fn pull_strategy_follows_branch_then_pull_then_ff_config() {
     let fixture = dirty_fixture();
     let resolve = |requested: PullStrategy| {

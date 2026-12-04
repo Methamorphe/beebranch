@@ -75,6 +75,8 @@ pub struct PullRequest {
     pub branch: String,
     #[serde(default)]
     pub strategy: Option<PullStrategy>,
+    #[serde(default)]
+    pub expected_heads: Option<beebranch_git::preview::PullHeads>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -375,11 +377,27 @@ pub async fn sync_pull(
             let worktree = discovery.worktree()?;
             let context = beebranch_git::OperationContext::new(&operation_id, "pull");
             let before = sync::branch_position(runner, worktree);
+            let (source, revision) = match &request.expected_heads {
+                Some(expected) => {
+                    let actual = beebranch_git::preview::pull_heads(runner, worktree, &request.remote, &request.branch);
+                    if actual.as_ref() != Some(expected) {
+                        return Err(AppError::new(
+                            "git.pull_preview_outdated",
+                            ErrorCategory::GitState,
+                            "Le dépôt a changé depuis l’aperçu du pull.",
+                        ));
+                    }
+                    // Fetch already ran before the preview. Integrate exactly
+                    // what was reviewed, even if the remote advances meanwhile.
+                    (".", expected.remote.as_str())
+                }
+                None => (request.remote.as_str(), request.branch.as_str()),
+            };
             let mut outcome = sync::pull(
                 runner,
                 discovery,
-                &request.remote,
-                &request.branch,
+                source,
+                revision,
                 request.strategy.unwrap_or(PullStrategy::Auto),
                 &context,
                 |spec| {
