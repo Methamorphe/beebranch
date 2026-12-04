@@ -1124,10 +1124,10 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await waitFor(client, `document.querySelector('[aria-label="Gitflow"] select') !== null`, 'Gitflow activation')
   await check('gitflow-activates-conventional-branches-in-one-click', `window.__workflowCalls.some(({ kind, enabled, production, integration }) =>
     kind === 'configure' && enabled && production === 'main' && integration === 'develop')`)
-  await evaluate(client, `window.__gitflowTop = document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top`)
-  await check('sparse-editor-starts-collapsed', `!([...document.querySelectorAll('summary')].find((summary) =>
-    summary.textContent.trim() === 'Modifier les chemins')?.parentElement.open)`)
+  await check('sparse-editor-starts-collapsed', `[...document.querySelectorAll('summary')].find((summary) =>
+    summary.textContent.trim() === 'Modifier les chemins')?.parentElement.open === false`)
   await evaluate(client, `[...document.querySelectorAll('summary')].find((summary) => summary.textContent.trim() === 'Modifier les chemins').click()`)
+  await evaluate(client, `window.__gitflowTop = document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top`)
   await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Prévisualiser les règles').click()`)
   await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('docs/draft.md')`, 'sparse collision preview')
   await check('confirmation-does-not-shift-settings', `document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top === window.__gitflowTop`)
