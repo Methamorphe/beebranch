@@ -73,6 +73,31 @@ export type CloneInput = {
   branch?: string
   depth?: number
   recurseSubmodules?: boolean
+  sparsePaths?: string[]
+}
+
+type SparseView = { enabled: boolean; rules: string[] }
+type SparsePreview = { hiddenCount: number; examples: string[]; collisions: string[] }
+export type SparseUpdate = { kind: 'set'; paths: string[] } | { kind: 'reapply' | 'disable' }
+
+export function sparseView(repoId: string) {
+  return call<SparseView>('sparse_view', { repoId })
+}
+
+export function sparsePreview(repoId: string, paths: string[]) {
+  return call<SparsePreview>('sparse_preview', { repoId, paths })
+}
+
+export function sparseUpdate(repoId: string, update: SparseUpdate) {
+  return call<MutationResult<SparseView>>('sparse_update', { repoId, update })
+}
+
+export function gitExecutable() {
+  return call<{ configured?: string | null; active?: string | null; version?: string | null; fallback: boolean }>('git_executable')
+}
+
+export function saveGitExecutable(path: string | null) {
+  return call<string | null>('git_executable_save', { path })
 }
 
 export function repoClone(input: CloneInput): Promise<RepoView> {

@@ -1419,6 +1419,34 @@ fn rebase_range_replays_only_the_selected_linear_tip_onto_destination() {
 }
 
 #[test]
+fn sparse_checkout_keeps_root_files_and_refuses_to_hide_local_changes() {
+    let fixture = dirty_fixture();
+    for dir in ["one", "two"] {
+        std::fs::create_dir(fixture.path().join(dir)).unwrap();
+    }
+    fixture.commit("one/[literal].txt", "selected\n", "selected");
+    fixture.commit("one/other.txt", "hidden sibling\n", "sibling");
+    fixture.commit("two/hide.txt", "hidden\n", "hidden");
+    let paths = vec!["one/[literal].txt".to_owned()];
+    fixture.write("two/hide.txt", "local edit\n");
+    let runner = fixture.runner();
+    let preview = beebranch_git::sparse::preview(runner, fixture.path(), &paths).unwrap();
+    assert_eq!(preview.hidden_count, 2);
+    assert_eq!(preview.collisions, ["two/hide.txt"]);
+    assert!(beebranch_git::sparse::set(runner, fixture.path(), &paths).is_err());
+    fixture.write("two/hide.txt", "hidden\n");
+    let view = beebranch_git::sparse::set(runner, fixture.path(), &paths).unwrap();
+    assert!(view.enabled);
+    assert!(fixture.path().join("a.txt").is_file());
+    assert!(fixture.path().join("one/[literal].txt").is_file());
+    assert!(!fixture.path().join("one/other.txt").exists());
+    assert!(!fixture.path().join("two/hide.txt").exists());
+    let full = beebranch_git::sparse::update(runner, fixture.path(), true).unwrap();
+    assert!(!full.enabled);
+    assert!(fixture.path().join("two/hide.txt").is_file());
+}
+
+#[test]
 fn commit_template_uses_git_configuration_and_comment_marker() {
     let fixture = dirty_fixture();
     fixture.write("my template.txt", "Subject\n; guidance\n# literal\n");

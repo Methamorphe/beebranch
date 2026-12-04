@@ -175,6 +175,7 @@ pub struct CloneRequest {
     pub depth: Option<u32>,
     #[serde(default)]
     pub recurse_submodules: bool,
+    pub sparse_paths: Option<Vec<String>>,
 }
 
 /// HTTPS host used to match a forge token. Usernames in Azure clone URLs
@@ -332,6 +333,7 @@ pub async fn repo_clone(
         branch: request.branch.clone(),
         depth: request.depth,
         recurse_submodules: request.recurse_submodules,
+        sparse_paths: request.sparse_paths,
         https_auth,
     };
     let result = tauri::async_runtime::spawn_blocking(move || {
