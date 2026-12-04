@@ -83,6 +83,6 @@
   }
 
   .fileGroup.commitSection:not([data-collapsed='true']) {
-    min-height: 206px;
+    min-height: 186px;
   }
 }

@@ -273,7 +273,7 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
               spellCheck
             />
             <textarea
-              rows={2}
+              rows={1}
               value={description}
               disabled={amend && !editingAmend}
               onChange={(event) => {

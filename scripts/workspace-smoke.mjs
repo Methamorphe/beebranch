@@ -785,7 +785,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
     const bounds = body.getBoundingClientRect()
     return subject.value === 'fix: ajouter le bouton HEAD' && body.value === 'Explication sur petit écran.'
-      && subject.parentElement === body.parentElement && bounds.height >= 55 && bounds.left >= 0 && bounds.right <= innerWidth
+      && subject.parentElement === body.parentElement && bounds.height >= 40 && bounds.height <= 42 && bounds.left >= 0 && bounds.right <= innerWidth
   })()`)
   await check('commit-editor-and-action-visible-at-390', `(() => {
     const editor = document.querySelector('input[aria-label="Résumé du commit"]')

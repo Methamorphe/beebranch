@@ -61,7 +61,7 @@
 }
 
 .messageFields textarea {
-  min-height: 60px;
+  min-height: 40px;
   border-radius: 0 0 var(--radius) var(--radius);
   resize: vertical;
 }
@@ -71,9 +71,8 @@
   outline-offset: -2px;
 }
 
-.embedded .messageFields,
-.embedded .messageFields textarea {
-  flex: 1 0 auto;
+.embedded .messageFields {
+  flex: none;
 }
 
 .embedded .messageFields textarea {
