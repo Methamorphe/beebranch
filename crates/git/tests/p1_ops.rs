@@ -935,17 +935,7 @@ fn fetch_and_push_stream_against_a_local_bare_remote() {
     assert_eq!(remote.stdout.text_lossy().trim(), second_sha);
 
     let clean = fixture.rev_parse(&["HEAD"]);
-    let pull = sync::spawn_pull(
-        fixture.runner(),
-        fixture.path(),
-        "origin",
-        "main",
-        PullStrategy::FfOnly,
-        &beebranch_git::OperationContext::default(),
-        |_| {},
-    )
-    .expect("pull");
-    sync::finish(pull, SyncKind::Pull, || None).expect("pull result");
+    pull_from_origin(&fixture, PullStrategy::FfOnly).expect("pull");
     assert_ne!(fixture.rev_parse(&["HEAD"]), clean);
 }
 
@@ -1007,6 +997,135 @@ fn synced_fixture() -> (Fixture, tempfile::TempDir, tempfile::TempDir) {
     (fixture, bare, peer)
 }
 
+fn pull_from_origin(
+    fixture: &Fixture,
+    strategy: PullStrategy,
+) -> Result<sync::SyncOutcome, beebranch_core::AppError> {
+    let runner = fixture.runner();
+    sync::pull(
+        runner,
+        &fixture.discover(),
+        "origin",
+        "main",
+        strategy,
+        &beebranch_git::OperationContext::default(),
+        |spec| sync::finish(runner.spawn(spec, |_| {})?, SyncKind::Pull, || None),
+    )
+}
+
+fn push_peer_file(fixture: &Fixture, peer: &Path, path: &str, content: &str) {
+    std::fs::write(peer.join(path), content).expect("write peer file");
+    for spec in [
+        CommandSpec::new(GitSubcommand::Add, peer).arg("-A"),
+        CommandSpec::new(GitSubcommand::Commit, peer)
+            .args(["-F", "-"])
+            .stdin(beebranch_git::StdinMode::Bytes(b"remote work\n".to_vec())),
+        CommandSpec::new(GitSubcommand::Push, peer).args(["origin", "main"]),
+    ] {
+        fixture
+            .runner()
+            .run(&spec)
+            .unwrap()
+            .ensure_success()
+            .unwrap();
+    }
+}
+
+#[test]
+fn pull_restores_index_worktree_and_untracked_files() {
+    let (fixture, _bare, peer) = synced_fixture();
+    push_peer_file(
+        &fixture,
+        &peer.path().join("peer"),
+        "remote.txt",
+        "remote\n",
+    );
+
+    let path = fixture.path().join("draft.txt");
+    std::fs::write(&path, "earlier work\n").unwrap();
+    stash::create(
+        fixture.runner(),
+        fixture.path(),
+        "previous stash",
+        true,
+        &[],
+    )
+    .unwrap();
+    let previous = stash::list(fixture.runner(), fixture.path()).unwrap();
+
+    std::fs::write(&path, "staged\n").unwrap();
+    fixture.run(GitSubcommand::Add, &["draft.txt"], &[]);
+    std::fs::write(&path, "unstaged\n").unwrap();
+    let untracked = fixture.path().join("untracked.txt");
+    std::fs::write(&untracked, "untracked\n").unwrap();
+
+    let outcome = pull_from_origin(&fixture, PullStrategy::FfOnly).unwrap();
+
+    assert!(outcome.local_changes_restored);
+    assert_eq!(file_content(&fixture, ":draft.txt"), "staged\n");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "unstaged\n");
+    assert_eq!(std::fs::read_to_string(&untracked).unwrap(), "untracked\n");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("remote.txt")).unwrap(),
+        "remote\n"
+    );
+    assert_eq!(
+        stash::list(fixture.runner(), fixture.path()).unwrap(),
+        previous
+    );
+}
+
+#[test]
+fn pull_keeps_stash_if_untracked_file_cannot_be_restored() {
+    let (fixture, _bare, peer) = synced_fixture();
+    let path = fixture.path().join("overlap.txt");
+    std::fs::write(&path, "local\n").unwrap();
+    push_peer_file(
+        &fixture,
+        &peer.path().join("peer"),
+        "overlap.txt",
+        "upstream\n",
+    );
+
+    let error = pull_from_origin(&fixture, PullStrategy::FfOnly).unwrap_err();
+
+    assert_eq!(error.code, "git.pull_stash_restore_failed");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "upstream\n");
+    let entries = stash::list(fixture.runner(), fixture.path()).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        file_content(&fixture, &format!("{}^3:overlap.txt", entries[0].sha)),
+        "local\n"
+    );
+}
+
+#[test]
+fn pull_leaves_stash_untouched_while_merge_conflicts_are_pending() {
+    let (fixture, _bare, peer) = synced_fixture();
+    push_peer_file(&fixture, &peer.path().join("peer"), "a.txt", "upstream\n");
+    fixture.commit("a.txt", "local commit\n", "local work");
+    let draft = fixture.path().join("draft.txt");
+    std::fs::write(&draft, "local draft\n").unwrap();
+
+    let error = pull_from_origin(&fixture, PullStrategy::Merge).unwrap_err();
+
+    assert_eq!(error.code, "git.pull_stash_retained");
+    let detected =
+        beebranch_git::state::detect(fixture.runner(), &fixture.discover(), None).unwrap();
+    assert!(matches!(
+        detected.state.operation,
+        Some(beebranch_core::InProgressOperation::Merge)
+    ));
+    assert_eq!(detected.status.conflicts(), ["a.txt"]);
+    let entries = stash::list(fixture.runner(), fixture.path()).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert!(!draft.exists());
+    assert_eq!(
+        file_content(&fixture, &format!("{}^3:draft.txt", entries[0].sha)),
+        "local draft\n"
+    );
+}
+
 #[test]
 fn pull_strategy_follows_branch_then_pull_then_ff_config() {
     let fixture = dirty_fixture();
@@ -1063,18 +1182,14 @@ fn pull_refuses_to_merge_when_pull_ff_is_only() {
     fixture.config(&["pull.ff", "only"]);
     let head = fixture.rev_parse(&["HEAD"]);
 
-    let pull = sync::spawn_pull(
-        runner,
-        fixture.path(),
-        "origin",
-        "main",
-        PullStrategy::Auto,
-        &beebranch_git::OperationContext::default(),
-        |_| {},
-    )
-    .expect("spawn pull");
-    let error = sync::finish(pull, SyncKind::Pull, || None)
+    std::fs::write(fixture.path().join("draft.txt"), "keep me\n").expect("write draft");
+    let error = pull_from_origin(&fixture, PullStrategy::Auto)
         .expect_err("ff-only must refuse a diverged pull");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path().join("draft.txt")).unwrap(),
+        "keep me\n"
+    );
+    assert!(stash::list(runner, fixture.path()).unwrap().is_empty());
     assert_eq!(error.code, "git.pull_not_fast_forward", "{error:?}");
     assert_eq!(fixture.rev_parse(&["HEAD"]), head);
 }

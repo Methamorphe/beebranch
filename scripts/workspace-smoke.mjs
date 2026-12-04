@@ -949,7 +949,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   // A failed action reports through a dismissible toast carrying its remediation.
   await evaluate(client, `(() => {
     window.__toastInvoke = window.__TAURI_INTERNALS__.invoke
-    window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'sync_fetch'
+    window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'sync_fetch_all'
       ? Promise.reject({ code:'auth.failed', category:'auth', message:'L\\'authentification Git a échoué.', remediation:'Vérifiez le token.' })
       : window.__toastInvoke(command, args)
     return true

@@ -61,6 +61,7 @@ import {
   workspaceRemoveRepo,
 } from './ipc/commands'
 import { useRepoEvents } from './hooks/useRepoEvents'
+import { pullNotice } from './lib/syncNotice'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useZoom } from './hooks/useZoom'
 import {
@@ -1650,7 +1651,10 @@ export default function App() {
           )
             .then((confirmed) =>
               confirmed
-                ? syncPull({ repoId, remote, branch }).then(() => refresh())
+                ? syncPull({ repoId, remote, branch }).then(({ data }) => {
+                    setNotice(pullNotice(data))
+                    return refresh()
+                  })
                 : undefined,
             )
             .catch((cause) => setError(presentError(cause)))
@@ -1790,7 +1794,7 @@ export default function App() {
       },
     })
     return items
-  }, [navigate, openHistoryAction, openFindInGraph, newBranch, repoId, repo, refresh, requestClose, theme, openRepositoryDialog, openInitDialog, openLauncher, undoState, performUndo, workspaces, activeWorkspaceId, switching, switchWorkspace, clearWorkspace, shortcuts, locale, view, favourites, openFavourite, rememberFavourite])
+  }, [navigate, openHistoryAction, openFindInGraph, newBranch, repoId, repo, refresh, requestClose, theme, openRepositoryDialog, openInitDialog, openLauncher, undoState, performUndo, workspaces, activeWorkspaceId, switching, switchWorkspace, clearWorkspace, shortcuts, locale, view, favourites, openFavourite, rememberFavourite, setNotice])
 
   useZoom()
 

@@ -10,11 +10,14 @@ use std::path::Path;
 use beebranch_core::{AppError, ErrorCategory};
 use serde::{Deserialize, Serialize};
 
+use crate::discover::RepoDiscovery;
+use crate::integration::stash_worktree;
 use crate::process::{
     CaptureLimits, CommandSpec, GitRunner, OperationContext, ProcessEvent, RunningCommand,
 };
 use crate::status::read_status;
 use crate::GitSubcommand;
+use crate::{stash, state};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -63,6 +66,8 @@ pub struct SyncOutcome {
     /// `None` when the branch has no upstream or the status could not be read.
     /// A pull that leaves a non-zero value did not integrate what it fetched.
     pub behind_upstream: Option<u32>,
+    #[serde(default)]
+    pub local_changes_restored: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -187,42 +192,110 @@ fn strategy_from_rebase(value: &str) -> Option<PullStrategy> {
     }
 }
 
-/// Start a streaming pull. Refuses a dirty worktree before Git runs.
-pub fn spawn_pull<F>(
+/// Run a pull and restore local work. The caller runs the prepared command
+/// inside its mutation queue, with its normal progress and cancellation handling.
+pub fn pull(
     runner: &GitRunner,
-    worktree: &Path,
+    discovery: &RepoDiscovery,
     remote: &str,
     branch: &str,
     strategy: PullStrategy,
     operation: &OperationContext,
-    on_event: F,
-) -> Result<RunningCommand, AppError>
-where
-    F: FnMut(ProcessEvent) + Send + 'static,
-{
+    run: impl FnOnce(&CommandSpec) -> Result<SyncOutcome, AppError>,
+) -> Result<SyncOutcome, AppError> {
+    let worktree = discovery.worktree()?;
     validate_remote(remote)?;
     validate_branch(branch)?;
     crate::branches::validate_branch_name(runner, worktree, branch)?;
-    let status = read_status(runner, worktree, Some(1))?;
-    if status.counts.staged > 0 || status.counts.unstaged > 0 || status.counts.conflicted > 0 {
+    let detected = state::detect(runner, discovery, Some(0))?;
+    if detected.state.operation.is_some() || detected.status.counts.conflicted > 0 {
         return Err(AppError::new(
-            "git.dirty_worktree",
+            "git.unresolved_conflicts",
             ErrorCategory::GitState,
-            "Des modifications locales empêchent le pull.",
-        )
-        .with_remediation("Committez ou stashez vos modifications, puis relancez le pull."));
+            "Terminez l'opération Git en cours et résolvez les conflits avant de lancer le pull.",
+        ));
     }
 
-    let strategy = resolve_pull_strategy(runner, worktree, branch, strategy)?;
-    let mut spec = streaming_spec(GitSubcommand::Pull, worktree, operation).arg("--progress");
-    spec = match strategy {
+    let strategy = resolve_pull_strategy(
+        runner,
+        worktree,
+        detected.status.branch.head.as_deref().unwrap_or(branch),
+        strategy,
+    )?;
+    let spec = streaming_spec(GitSubcommand::Pull, worktree, operation)
+        .arg("--progress")
+        .arg("--no-autostash");
+    let spec = match strategy {
         PullStrategy::FfOnly => spec.arg("--ff-only"),
         PullStrategy::Rebase => spec.arg("--rebase"),
         PullStrategy::RebaseMerges => spec.arg("--rebase=merges"),
         PullStrategy::Merge | PullStrategy::Auto => spec.arg("--no-rebase"),
-    };
-    spec = spec.arg(remote).arg(branch);
-    runner.spawn(&spec, on_event).map_err(AppError::from)
+    }
+    .arg(remote)
+    .arg(branch);
+
+    // Git cannot create a stash without an initial commit.
+    if !detected.status.counts.is_dirty() || detected.status.branch.unborn {
+        return run(&spec);
+    }
+    let message = format!(
+        "BeeBranch auto-stash (pull {remote}/{branch}, {})",
+        operation.id.as_deref().unwrap_or("pull"),
+    );
+    let entry = stash_worktree(runner, worktree, &message, true)?;
+    let result = run(&spec);
+    let restored = restore_pull_stash(runner, discovery, &entry.sha);
+    match (result, restored) {
+        (Ok(mut outcome), Ok(())) => {
+            outcome.local_changes_restored = true;
+            Ok(outcome)
+        }
+        (Err(error), Ok(())) => Err(error),
+        (result, Err(restore_error)) => {
+            let (code, message, detail) = match result {
+                Ok(_) => (
+                    "git.pull_stash_restore_failed",
+                    "Le pull a réussi, mais la restauration des modifications locales est incomplète.",
+                    restore_error,
+                ),
+                Err(error) => (
+                    "git.pull_stash_retained",
+                    "Le pull s'est interrompu et les modifications locales ont été remisées.",
+                    format!("{}\n{restore_error}", error.detail.as_deref().unwrap_or(&error.message)),
+                ),
+            };
+            let short_sha = &entry.sha[..entry.sha.len().min(12)];
+            Err(AppError::new(code, ErrorCategory::GitState, format!("{message} Stash : {short_sha}."))
+                .with_param("sha", short_sha)
+                .with_detail(format!("Stash {}\n{detail}", entry.sha))
+                .with_remediation("Terminez ou résolvez l'opération en cours, puis vérifiez le stash avant de le réappliquer."))
+        }
+    }
+}
+
+fn restore_pull_stash(
+    runner: &GitRunner,
+    discovery: &RepoDiscovery,
+    sha: &str,
+) -> Result<(), String> {
+    let worktree = discovery
+        .worktree()
+        .map_err(|error| error.message.to_string())?;
+    let detected =
+        state::detect(runner, discovery, Some(0)).map_err(|error| error.message.to_string())?;
+    if detected.state.operation.is_some() || detected.status.counts.conflicted > 0 {
+        return Err("Une opération Git ou des conflits sont en cours.".to_owned());
+    }
+    // A Git client outside BeeBranch may have pushed another stash during the pull.
+    let entry = stash::find(runner, worktree, sha)
+        .map_err(|error| error.message.to_string())?
+        .ok_or_else(|| "Le stash automatique est introuvable.".to_owned())?;
+    let outcome = stash::pop_indexed(runner, worktree, &entry.selector)
+        .map_err(|error| error.detail.unwrap_or_else(|| error.message.into_string()))?;
+    if !outcome.conflicts.is_empty() {
+        return Err(outcome.output);
+    }
+    Ok(())
 }
 
 /// Start a streaming push.
@@ -289,6 +362,7 @@ pub fn finish(
                 head_before: None,
                 head_after: None,
                 behind_upstream: None,
+                local_changes_restored: false,
             })
         }
         Err(error) => {

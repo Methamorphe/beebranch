@@ -310,6 +310,7 @@ fn pull_preview_uses_the_remote_tracking_branch() {
     );
     run_in(&fixture, fixture.path(), GitSubcommand::Fetch, &["origin"]);
 
+    std::fs::write(fixture.path().join("local-draft.txt"), "draft\n").expect("local draft");
     let discovery = fixture.discover();
     let preview = preview::operation(
         fixture.runner(),
@@ -322,6 +323,7 @@ fn pull_preview_uses_the_remote_tracking_branch() {
     )
     .expect("preview");
 
+    assert!(preview.stashes_local_changes);
     assert_eq!(preview.commits, 1);
     assert_eq!(preview.files, 1);
     assert_eq!(preview.conflict_check, ConflictCheck::Clean);
