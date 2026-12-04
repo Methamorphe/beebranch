@@ -2905,13 +2905,13 @@ export function Workbench({
                   else onNavigate(target)
                 }}
                 onEditFile={(path) => setLocalDiff({ target: 'worktree', path, edit: true })}
-                onShowHistory={(path) => { setFilePath(path); onNavigate('fileHistory') }} />
-              <CommitPanel compact repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo}
+                onShowHistory={(path) => { setFilePath(path); onNavigate('fileHistory') }}
+                commitSection={{ title: t('commit.panel.title'), content: <CommitPanel compact embedded repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo}
                 pushDestination={repo.state.head?.kind === 'branch' ? repo.state.head.upstream : undefined}
                 onPublish={(repo.state.head?.kind === 'branch' && (repo.state.head.upstream || refs?.remotes.length)
                   || repo.state.head?.kind === 'unborn' && repo.state.head.branch && refs?.remotes.length)
                   ? publishCommitted : undefined}
-                onCommitted={() => { setLocalDiff(null); setComparePath(null) }} />
+                onCommitted={() => { setLocalDiff(null); setComparePath(null) }} /> }} />
             </aside> : null}
           </div>
         ) : null}

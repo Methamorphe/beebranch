@@ -693,6 +693,39 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await delay(60)
   await check('status-arrow-from-main-stays-in-list', `document.activeElement === document.querySelector('section[aria-label="À préparer"] button[title="src/module-2.ts"]') && document.activeElement?.id !== 'main-content'`)
   await screenshot('workspace-status-arrow-nav.png')
+
+  // Panel sections: each one collapses to its heading (its bulk action stays
+  // reachable), the boundary between two open sections moves with the
+  // keyboard, and both choices are remembered.
+  await click('section[aria-label="Prêts à committer"] button[aria-label="Replier Prêts à committer"]')
+  await waitFor(client, `document.querySelector('section[aria-label="Prêts à committer"]')?.dataset.collapsed === 'true'`, 'status section collapsed')
+  await check('status-section-collapses', `(() => {
+    const section = document.querySelector('section[aria-label="Prêts à committer"]')
+    return section.querySelector('button[title="src/module-3.ts"]') === null
+      && section.querySelector('button[aria-label="Déplier Prêts à committer"]')?.getAttribute('aria-expanded') === 'false'
+      && section.getBoundingClientRect().height < 48
+      && [...section.querySelectorAll('button')].some((button) => button.textContent.includes('Tout retirer'))
+  })()`)
+  await screenshot('workspace-status-section-collapsed.png')
+  await waitFor(client, `(window.__preferenceSets ?? []).some((entry) => entry.input?.key === 'ui.status.sections' && JSON.parse(entry.input.value).collapsed.index === true)`, 'status section preference saved')
+  await click('section[aria-label="Prêts à committer"] button[aria-label="Déplier Prêts à committer"]')
+  await waitFor(client, `document.querySelector('section[aria-label="Prêts à committer"] button[title="src/module-3.ts"]') !== null`, 'status section expanded')
+  const resizeHandle = '[role="separator"][aria-label="Redimensionner À préparer et Prêts à committer"]'
+  const stagingHeight = `document.querySelector('section[aria-label="À préparer"]').getBoundingClientRect().height`
+  await delay(120)
+  const heightBefore = await evaluate(client, stagingHeight)
+  await evaluate(client, `document.querySelector('${resizeHandle}').focus()`)
+  for (let i = 0; i < 4; i += 1) {
+    await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 })
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 })
+    await delay(60)
+  }
+  const sectionResize = { before: heightBefore, after: await evaluate(client, stagingHeight) }
+  results['status-section-resizes'] = sectionResize.after > sectionResize.before + 40
+  if (!results['status-section-resizes']) throw new Error('Repository workspace: status-section-resizes ' + JSON.stringify(sectionResize))
+  await screenshot('workspace-status-section-resized.png')
+  await evaluate(client, `document.querySelector('[role="separator"][aria-label="Redimensionner À préparer et Prêts à committer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+  await check('status-commit-section', `document.querySelector('section[aria-label="Nouveau commit"] textarea[aria-label="Message de commit"]') !== null`)
   await screenshot('workspace-diff.png')
   await evaluate(client, `Array.from(document.querySelectorAll('button')).find((item) => item.textContent.trim() === 'Côte à côte')?.click()`)
   await delay(80)
