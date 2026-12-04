@@ -820,6 +820,10 @@ export function undoList(repoId: string, limit = 50): Promise<UndoEntry[]> {
   return call<UndoEntry[]>('undo_list', { repoId, limit })
 }
 
+export function undoExportDiscard(id: string, path: string): Promise<void> {
+  return call<void>('undo_export_discard', { id, path })
+}
+
 export function undoFailed(limit = 50): Promise<UndoEntry[]> {
   return call<UndoEntry[]>('undo_failed', { limit })
 }

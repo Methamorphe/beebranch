@@ -449,6 +449,8 @@ const messages = {
   'ops.recovery.revertInterrupted': 'interrupted revert',
   'ops.recovery.sequencerInterrupted': 'interrupted {sequencer} sequence',
   'ops.recovery.bisectRunning': 'bisect in progress',
+  'ops.recovery.discardedChanges': 'Discarded changes',
+  'ops.recovery.exportDiscard': 'Export recovery patch',
   'ops.recovery.title': 'Recovery after an interruption',
   'ops.recovery.intro':
     'Check the interrupted operations before you resume your work. The detected locks stay in place until you intervene.',

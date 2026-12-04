@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use beebranch_core::{AppError, ErrorCategory, InProgressOperation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -186,7 +187,8 @@ impl Guard {
             ReversibleAction::AbortOperation { .. } | ReversibleAction::ApplyStash { .. } => {
                 Self::FULL
             }
-            ReversibleAction::UpdateRef { .. }
+            ReversibleAction::DiscardPatch { .. }
+            | ReversibleAction::UpdateRef { .. }
             | ReversibleAction::CreateRef { .. }
             | ReversibleAction::DeleteRef { .. }
             | ReversibleAction::RenameRef { .. }
@@ -287,6 +289,12 @@ fn check(
         }
         if drop && crate::stash::find(runner, worktree, &sha)?.is_none() {
             return Err(stash_missing(&sha));
+        }
+    }
+    if let ReversibleAction::DiscardPatch { expected_modes, .. } = action {
+        let paths: Vec<String> = expected_modes.keys().cloned().collect();
+        if &worktree_modes(worktree, &paths)? != expected_modes {
+            return Err(precondition_error("Le mode d’un fichier a changé."));
         }
     }
     let touched: Vec<String> = expected.refs.keys().cloned().collect();
@@ -583,6 +591,11 @@ pub enum ReversibleAction {
     Sequence {
         actions: Vec<ReversibleAction>,
     },
+    DiscardPatch {
+        encoded: String,
+        reverse: bool,
+        expected_modes: BTreeMap<String, u32>,
+    },
     RestoreHead {
         target: HeadTarget,
         /// Commit to move HEAD to while staying on `target`'s branch. `None`
@@ -736,6 +749,36 @@ pub fn apply(
                 apply(runner, discovery, part, on_step)?;
             }
             Ok(())
+        }
+        ReversibleAction::DiscardPatch {
+            encoded,
+            reverse,
+            expected_modes,
+        } => {
+            let step = "discard-patch";
+            let command = if *reverse {
+                "git apply --reverse"
+            } else {
+                "git apply"
+            };
+            let mut run = || -> Result<(), AppError> {
+                let paths: Vec<String> = expected_modes.keys().cloned().collect();
+                if &worktree_modes(worktree, &paths)? != expected_modes {
+                    return Err(precondition_error(
+                        "Le mode d’un fichier a changé.".to_owned(),
+                    ));
+                }
+                let bytes = STANDARD.decode(encoded).map_err(|error| {
+                    AppError::internal(format!("patch de récupération: {error}"))
+                })?;
+                on_step(&RestoreStep {
+                    step: step.to_owned(),
+                    command: command.to_owned(),
+                    sha: None,
+                })?;
+                crate::index::apply_worktree_patch(runner, worktree, &bytes, *reverse)
+            };
+            run().map_err(|error| failure(step, command, None, error))
         }
         ReversibleAction::RestoreHead {
             target,
@@ -1973,6 +2016,41 @@ fn tracked_changes(runner: &GitRunner, worktree: &Path) -> Result<Vec<String>, A
         })
         .map(str::to_owned)
         .collect())
+}
+
+/// Native path modes complement the content guard of a discard inverse.
+pub fn worktree_modes(
+    worktree: &Path,
+    paths: &[String],
+) -> Result<BTreeMap<String, u32>, AppError> {
+    paths
+        .iter()
+        .map(|path| {
+            crate::diff::validate_relative_path(path)?;
+            let mode = match std::fs::symlink_metadata(worktree.join(path)) {
+                Ok(metadata) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        metadata.mode()
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        if metadata.file_type().is_symlink() {
+                            3
+                        } else if metadata.permissions().readonly() {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(AppError::internal(format!("mode de {path}: {error}"))),
+            };
+            Ok((path.clone(), mode))
+        })
+        .collect()
 }
 
 fn hash_file(path: PathBuf) -> Result<String, AppError> {

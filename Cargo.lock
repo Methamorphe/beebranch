@@ -345,6 +345,7 @@ dependencies = [
 name = "beebranch-git"
 version = "2.2.0"
 dependencies = [
+ "base64 0.23.1",
  "beebranch-core",
  "libc",
  "notify",

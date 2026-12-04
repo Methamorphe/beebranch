@@ -250,6 +250,7 @@ pub fn builder() -> tauri::Builder<tauri::Wry> {
             commands::undo::undo_list,
             commands::undo::undo_failed,
             commands::undo::undo_acknowledge,
+            commands::undo::undo_export_discard,
             commands::undo::undo_apply,
             commands::undo::redo_apply,
             commands::workspaces::workspace_list,
