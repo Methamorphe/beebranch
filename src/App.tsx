@@ -55,6 +55,7 @@ import {
   stashCreate,
   stashList,
   syncFetchAll,
+  syncInProgress,
   syncPush,
   undoApply,
   undoStatus,
@@ -1164,7 +1165,10 @@ export default function App() {
     }
   }
 
-  const activate = async (target: string, destination?: { settingsTab: SettingsTab } | { forge: ForgeProvider }) => {
+  const activate = async (
+    target: string,
+    destination?: { repositoryTab: true } | { settingsTab: SettingsTab } | { forge: ForgeProvider },
+  ) => {
     const existing = repos.find((entry) => entry.repo.repoId === target)
     if (!existing) {
       return
@@ -1180,16 +1184,25 @@ export default function App() {
     if (destination && 'settingsTab' in destination) {
       setSettingsRequest((current) => ({ tab: destination.settingsTab, serial: (current?.serial ?? 0) + 1 }))
       setView('profiles')
-    } else if (destination) {
+    } else if (destination && 'forge' in destination) {
       setView(destination.forge)
     } else {
       setView('graph')
       setGraphFocus((current) => current + 1)
     }
     rememberWorkspaceRepo(activeWorkspaceId, target)
+    if (destination && 'repositoryTab' in destination && !syncInProgress(target)) {
+      // Keep navigation independent of network failures. Successful fetches
+      // already invalidate the repository through repo://changed.
+      void syncFetchAll(target).catch(() => undefined)
+    }
     try {
       const refreshed = await repoGetState(target)
-      upsert(refreshed, false)
+      setRepos((current) => current.map((entry) =>
+        entry.repo.repoId === target && refreshed.generation >= entry.generation
+          ? refreshed
+          : entry,
+      ))
     } catch {
       // The tab stays usable with its last known state.
     }
@@ -1915,7 +1928,7 @@ export default function App() {
         repos={repos}
         activeId={activeId}
         busy={busy}
-        onActivate={(target) => void activate(target)}
+        onActivate={(target) => void activate(target, { repositoryTab: true })}
         onClose={requestClose}
         onReorder={moveRepo}
         onOpenDialog={() => openRepositoryDialog()}

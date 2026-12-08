@@ -846,6 +846,35 @@ try {
     'worktree summary restored',
   )
   const repoChangeRefresh = { beforeStateCalls, afterStateCalls }
+  const automaticFetch = await evaluate(client, `(async () => {
+    const tab = document.querySelector('button[title="/tmp/beebranch-demo"][aria-current="page"]')
+    if (!tab) throw new Error('active repository tab missing')
+    const original = window.__TAURI_INTERNALS__.invoke
+    const requests = []
+    let rejectFetch
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command !== 'sync_fetch_all') return original(command, args)
+      requests.push(args.request)
+      return new Promise((_, reject) => { rejectFetch = reject })
+    }
+    try {
+      tab.click()
+      tab.click()
+      if (requests.length !== 1 || requests[0].repoId !== 'repo_demo') {
+        throw new Error('tab clicks must fetch all remotes once per in-flight repository')
+      }
+      rejectFetch({ code: 'sync.fetch_all_failed', message: 'offline' })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (!document.querySelector('canvas')) throw new Error('fetch failure hid the history')
+      tab.click()
+      if (requests.length !== 2) throw new Error('tab click must retry a failed fetch')
+      rejectFetch({ code: 'sync.fetch_all_failed', message: 'offline' })
+      return requests.length
+    } finally {
+      window.__TAURI_INTERNALS__.invoke = original
+    }
+  })()`)
+  if (automaticFetch !== 2) throw new Error('automatic repository tab fetch failed')
   await evaluate(client, `document.fonts.ready.then(() => true)`)
   // The current repository workspace has its own interaction checks. The
   // previous destination-page checks are retained for historical comparison.
