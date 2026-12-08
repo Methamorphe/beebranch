@@ -15,6 +15,7 @@ import type {
   GithubProject,
   GithubSession,
   GraphPage,
+  HardResetPreview,
   OperationPreview,
   TerminalOpened,
   OperationRecord,
@@ -76,7 +77,7 @@ export type CloneInput = {
   sparsePaths?: string[]
 }
 
-type SparseView = { enabled: boolean; rules: string[] }
+type SparseView = { enabled: boolean; rules: string[]; paths: string[] | null }
 type SparsePreview = { hiddenCount: number; examples: string[]; collisions: string[] }
 export type SparseUpdate = { kind: 'set'; paths: string[] } | { kind: 'reapply' | 'disable' }
 
@@ -451,6 +452,27 @@ export function saveCommitTemplate(repoId: string, settings: CommitTemplateSetti
   return call<void>('commit_template_save', { repoId, settings })
 }
 
+export type RepositoryCommitSettings = {
+  hooksPath: string | null
+  signing: 'application' | 'git' | 'always' | 'never'
+}
+
+export type RepositoryCommitSettingsView = {
+  settings: RepositoryCommitSettings
+  gitHooksPath: string
+  gitSigning: boolean
+  applicationHooksPath: string | null
+  applicationSigning: boolean | null
+}
+
+export function repositoryCommitSettings(repoId: string): Promise<RepositoryCommitSettingsView> {
+  return call('repository_commit_settings', { repoId })
+}
+
+export function saveRepositoryCommitSettings(repoId: string, settings: RepositoryCommitSettings): Promise<void> {
+  return call('repository_commit_settings_save', { repoId, settings })
+}
+
 export function commitConfig(repoId: string): Promise<CommitConfigView> {
   return call<CommitConfigView>('commit_config', { repoId })
 }
@@ -599,6 +621,7 @@ export function branchIntegrationStart(input: {
   mode: IntegrationMode
   /** Merge behaviour; ignored by a rebase. Defaults to `auto`. */
   fastForward?: MergeFastForward
+  expected?: { sourceSha: string; targetSha: string }
   confirmation: Confirmation
 }): Promise<MutationResult<BranchIntegrationOutcome>> {
   return call<MutationResult<BranchIntegrationOutcome>>(
@@ -705,6 +728,16 @@ export function historyReset(input: {
 }): Promise<MutationResult<HistoryOutcome>> {
   return call<MutationResult<HistoryOutcome>>('history_reset', {
     request: input,
+  })
+}
+
+export function historyHardResetPreview(repoId: string, revision: string): Promise<HardResetPreview> {
+  return call<HardResetPreview>('history_hard_reset_preview', { request: { repoId, revision } })
+}
+
+export function historyHardReset(repoId: string, revision: string, token: string): Promise<MutationResult<HistoryOutcome>> {
+  return call<MutationResult<HistoryOutcome>>('history_hard_reset', {
+    request: { repoId, revision, token, confirmation: { acknowledged: true } },
   })
 }
 

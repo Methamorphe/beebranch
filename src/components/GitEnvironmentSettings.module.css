@@ -12,43 +12,79 @@
   min-width: 0;
 }
 
-.editor input {
-  width: 100%;
-  min-width: 0;
-}
+.editor input { width: 100%; min-width: 0; }
+
+.intro { margin: 0 0 16px; color: var(--muted); }
 
 .sparse {
-  flex-wrap: wrap;
-  gap: 8px 16px;
-}
-
-.sparseOptions[open] {
-  flex-basis: 100%;
   min-width: 0;
-}
-
-.sparseOptions summary {
-  width: fit-content;
-  padding: 6px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
   background: var(--surface);
-  color: var(--text);
-  cursor: pointer;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
-.sparseOptions .editor {
-  margin-top: 10px;
+.sparseSummary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 16px;
+  border-bottom: 1px solid var(--border);
 }
 
-.sparseOptions textarea {
-  min-height: 64px;
-  resize: vertical;
+.sparseSummary p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+
+.emblem {
+  display: grid;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
-.rules {
-  margin: 0;
-  max-height: 120px;
-  overflow: auto;
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
   color: var(--muted);
+  font-size: 12px;
 }
+
+.state::before {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.state[data-enabled='true'] { color: var(--success); background: var(--success-soft); }
+
+.sparseEditor { display: grid; gap: 10px; padding: 16px; }
+.sparseEditor textarea {
+  width: 100%;
+  min-height: 88px;
+  resize: vertical;
+  font-family: var(--mono);
+  background: var(--bg);
+}
+
+.sparseActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.sparseActions button { display: inline-flex; align-items: center; gap: 7px; }
+.rules { margin: 8px 0 0; max-height: 120px; overflow: auto; color: var(--muted); }

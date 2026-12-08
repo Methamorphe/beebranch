@@ -1410,7 +1410,7 @@ try {
     Submodules: ['Sous-modules', 'vendor/sdk'],
     Patches: ['Patches', 'Provenance'],
     'File history & blame': ['Historique de fichier', 'Blame'],
-    'Profiles & settings': ['Apparence', 'Profils', 'Travail'],
+    'Profiles & settings': ['Apparence', 'Profils et comptes', 'Identité et commits'],
   }
   const p2Checks = Object.fromEntries(
     Object.entries(p2Markers).map(([label, expected]) => [
@@ -1461,7 +1461,7 @@ try {
     const found = await evaluate(client, `(() => {
       const button = document.querySelector('aside button[data-view="${target}"]')
       if (!button) return false
-      const toggle = button.closest('section').querySelector('button[aria-expanded="false"]')
+      const toggle = button.closest('section')?.querySelector('button[aria-expanded="false"]')
       if (toggle) toggle.click()
       button.click(); return true
     })()`)
@@ -1582,8 +1582,9 @@ try {
     return true
   })()`)
 
-  // Exercise the lower settings section, including edit/cancel and failed saves.
+  // Exercise profile editing, cancellation, and failed saves.
   await go('profiles')
+  await evaluate(client, `document.querySelector('#settings-tab-profiles').click()`)
   await evaluate(client, `(() => {
     const original = window.__TAURI_INTERNALS__.invoke
     const fixture = { profiles: [{ id:'profile-1', name:'Travail', userName:'Alice', userEmail:'alice@example.test', defaultPull:'rebase', createdAt:1700000000 }], activeId:'profile-1' }
@@ -1656,6 +1657,8 @@ try {
   await waitFor(client, `document.body.innerText.includes('Profil supprimé.')`, 'delete edited profile')
   assertUI('profile-delete-exits-edit-mode', await evaluate(client, `document.querySelector('#profile-editor-title').textContent === 'Créer un profil' && document.querySelector('input[name="profileName"]').value === '' && !document.querySelector('article[aria-label="Profil Personnel modifié"]')`))
   await client.send('Emulation.setDeviceMetricsOverride', { width:1440, height:900, deviceScaleFactor:1, mobile:false })
+
+  await evaluate(client, `document.querySelector('#settings-tab-appearance').click()`)
 
   // Custom wallpaper: the native picker is faked, then the whole chain must
   // run — backend read, CSS layer, option sliders and persistence.
@@ -2587,18 +2590,19 @@ try {
   const menuButton = (needle) => `[...document.querySelector('[role="menu"]').querySelectorAll('button')].find((b) => b.textContent.includes(${JSON.stringify(needle)}))`
   const featureMenu = await moveToBadge(12)
   await openBranchRefMenu(featureMenu)
-  assertUI('branch-menu-offers-push', await evaluate(client, `Boolean(${menuButton('Pousser vers origin/feature')})`))
+  assertUI('branch-menu-offers-publish', await evaluate(client, `Boolean(${menuButton('Publier vers origin/feature')})`))
   assertUI('branch-menu-offers-upstream', await evaluate(client, `Boolean(${menuButton('Définir l')})`))
-  await evaluate(client, `${menuButton('Pousser vers origin/feature')}.click()`)
-  await delay(120)
-  assertUI('branch-menu-push-connected', await evaluate(client, `window.__toolbarCalls.some(([command, args]) => command === 'sync_push' && args.request.remote === 'origin' && args.request.branch === 'feature' && args.request.setUpstream !== true)`))
+  await evaluate(client, `${menuButton('Publier vers origin/feature')}.click()`)
+  await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'branch publish confirmation')
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche').click()`)
+  await waitFor(client, `window.__toolbarCalls.some(([command, args]) => command === 'sync_push' && args.request.remote === 'origin' && args.request.branch === 'feature' && args.request.setUpstream === true)`, 'branch publish push')
   await openBranchRefMenu(featureMenu)
   await evaluate(client, `${menuButton('Définir l')}.click()`)
   await delay(60)
   assertUI('branch-menu-lists-remote-branches', await evaluate(client, `Boolean(${menuButton('origin/main')}) && !document.querySelector('[role="menu"]').innerText.includes('origin/HEAD')`))
   await evaluate(client, `${menuButton('origin/main')}.click()`)
   await delay(120)
-  assertUI('branch-menu-upstream-connected', await evaluate(client, `window.__toolbarCalls.some(([command, args]) => command === 'branch_upstream' && args.request.branch === 'feature' && args.request.upstream === 'origin/main')`))
+  assertUI('branch-menu-upstream-connected', await evaluate(client, `window.__toolbarCalls.some(([command, args]) => command === 'branch_upstream' && args.request.branch === 'feature' && args.request.upstream === 'refs/remotes/origin/main')`))
   await screenshot(client, 'ux-branch-menu.png')
   // A refused push must not be a dead end: the recovery dialog fetches the
   // remote, states the divergence, and offers the two outcomes Git cannot
@@ -2980,12 +2984,13 @@ try {
   assertUI('graph-ref-menu-dismiss', await evaluate(client, `!document.querySelector('[role="menu"]')`))
 
   await openRefMenu(12)
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'fast-forward available in branch menu')
   const refActions = await evaluate(client, `(() => {
     const menu = document.querySelector('[role="menu"]')
     return {
       rename: menu.textContent.includes('Renommer'),
       remove: menu.textContent.includes('Supprimer'),
-      merge: menu.textContent.includes('Fusionner main dans feature'),
+      merge: menu.textContent.includes('Fusionner feature dans main'),
     }
   })()`)
   assertUI('graph-ref-menu-branch-management', refActions.rename && refActions.remove && refActions.merge)
@@ -3038,11 +3043,12 @@ try {
     }
   })()`)
   await openRefMenu(12)
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'fast-forward available in full branch menu')
   const branchCoverage = await evaluate(client, `document.querySelector('[role="menu"]').innerText`)
   assertUI('branch-menu-covers-right-click-actions', [
-    'Pousser vers origin/feature',
-    'Avancer feature sur main',
-    'Fusionner main dans feature',
+    'Publier vers origin/feature',
+    'Avance rapide : main sur feature',
+    'Fusionner feature dans main',
     'Rebaser main sur feature',
     'Créer un worktree à partir d’ici…',
     'Cherry-picker ce commit',
@@ -3063,9 +3069,9 @@ try {
 
   await evaluate(client, `${menuButton('Réinitialiser main sur ce commit')}.click()`)
   await delay(60)
-  assertUI('branch-menu-reset-reversible-only', await evaluate(client, `(() => {
+  assertUI('branch-menu-reset-modes', await evaluate(client, `(() => {
     const text = document.querySelector('[role="menu"]').innerText
-    return text.includes('Douce — garde l’index') && text.includes('Mixte — vide l’index') && !text.includes('Dure')
+    return text.includes('Douce — garde l’index') && text.includes('Mixte — vide l’index') && text.includes('Hard — réinitialise')
   })()`))
   await evaluate(client, `${menuButton('Douce — garde l’index')}.click()`)
   await delay(120)
@@ -3472,6 +3478,7 @@ try {
   await go('graph')
   await a11yAudit('graph')
   await go('profiles')
+  await evaluate(client, `document.querySelector('#settings-tab-general').click()`)
   await waitFor(client, `document.body.innerText.includes('Mises à jour signées')`, 'updates settings')
   assertUI('update-settings-signature-and-no-telemetry', await evaluate(client, `document.body.innerText.includes('Manifeste signé vérifié avant installation') && document.body.innerText.includes('Aucune télémétrie') && document.body.innerText.includes('0.4.0')`))
   await evaluate(client, `(() => { const button = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Vérifier les mises à jour')); button?.click() })()`)
@@ -3519,6 +3526,7 @@ try {
 
   // The settings page keeps its explicit confirm-then-install flow.
   await go('profiles')
+  await evaluate(client, `document.querySelector('#settings-tab-general').click()`)
   await waitFor(client, `document.body.innerText.includes('Mises à jour signées')`, 'updates settings')
   await evaluate(client, `(() => { const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.includes('Vérifier les mises à jour')); button?.click() })()`)
   await waitFor(client, `document.body.innerText.includes('Mise à jour 0.4.1 disponible')`, 'update offered')

@@ -757,7 +757,7 @@ pub fn apply(
             // Refresh stat-only changes before reset. Unmerged entries can
             // make refresh fail and are deliberately left for reset --merge.
             let step = "refresh-squash-index";
-            let command = "git add --refresh";
+            let command = "git add --refresh -- .";
             on_step(&RestoreStep {
                 step: step.to_owned(),
                 command: command.to_owned(),
@@ -765,7 +765,11 @@ pub fn apply(
             })
             .map_err(|error| failure(step, command, None, error))?;
             runner
-                .run(&CommandSpec::new(GitSubcommand::Add, worktree).arg("--refresh"))
+                .run(
+                    &CommandSpec::new(GitSubcommand::Add, worktree)
+                        .arg("--refresh")
+                        .path("."),
+                )
                 .map_err(|error| failure(step, command, None, error.into()))?;
             exec(
                 runner,
@@ -1923,7 +1927,7 @@ fn unreadable(path: &Path, error: std::io::Error) -> AppError {
     .with_detail(format!("{}: {error}", path.display()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -1956,45 +1960,9 @@ fn keep_targets(
             };
             resolved.into_iter().collect()
         }
+        ReversibleAction::ApplyStash { expected_sha, .. } => vec![expected_sha.clone()],
         _ => Vec::new(),
     }
-}
-
-/// Every path tracked by `sha`'s tree.
-fn tree_paths(runner: &GitRunner, worktree: &Path, sha: &str) -> Result<Vec<String>, AppError> {
-    let outcome = runner.run(
-        &CommandSpec::new(GitSubcommand::LsTree, worktree)
-            .arg("-r")
-            .arg("-z")
-            .arg("--name-only")
-            .arg(sha),
-    )?;
-    let outcome = outcome.ensure_success()?;
-    Ok(outcome
-        .stdout
-        .text_lossy()
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .collect())
-}
-
-/// Paths Git reports as untracked, one entry per file.
-fn untracked_paths(runner: &GitRunner, worktree: &Path) -> Result<Vec<String>, AppError> {
-    let outcome = runner.run(&CommandSpec::new(GitSubcommand::Status, worktree).args([
-        "--porcelain=v2",
-        "-z",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-        "--no-renames",
-    ]))?;
-    let outcome = outcome.ensure_success()?;
-    let text = outcome.stdout.text_lossy();
-    Ok(text
-        .split('\0')
-        .filter_map(|entry| entry.strip_prefix("? "))
-        .map(str::to_owned)
-        .collect())
 }
 
 /// Untracked files `reset --keep` would refuse to overwrite; Git then leaves
@@ -2009,16 +1977,11 @@ fn untracked_blockers(
         return Ok(Vec::new());
     }
     let worktree = discovery.worktree()?;
-    let untracked = untracked_paths(runner, worktree)?;
-    let mut blocked: Vec<String> = Vec::new();
+    let mut blocked = std::collections::BTreeSet::new();
     for sha in targets {
-        for path in tree_paths(runner, worktree, &sha)? {
-            if untracked.contains(&path) && !blocked.contains(&path) {
-                blocked.push(path);
-            }
-        }
+        blocked.extend(crate::hard_reset::collisions(runner, worktree, &sha)?);
     }
-    Ok(blocked)
+    Ok(blocked.into_iter().collect())
 }
 
 /// Tracked paths with staged or unstaged modifications (untracked files are

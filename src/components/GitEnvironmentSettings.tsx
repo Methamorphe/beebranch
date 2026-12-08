@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Eye, FolderTree } from 'lucide-react'
+import { AppIcon } from './IconSvg'
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
 import { useI18n } from '../i18n'
 import { errorMessage } from '../ipc/client'
@@ -17,7 +19,8 @@ export function GitExecutableSettings() {
 
   useEffect(() => {
     let active = true
-    void gitExecutable().then((value) => { if (active) setInfo(value) }).catch(() => undefined)
+    void gitExecutable().then((value) => { if (active) setInfo(value) })
+      .catch((cause) => { if (active) setError(errorMessage(cause)) })
     return () => { active = false }
   }, [])
 
@@ -36,7 +39,9 @@ export function GitExecutableSettings() {
     }
   }
 
-  if (!info) return null
+  if (!info) return error
+    ? <p className={p2.errorText} role="alert">{error}</p>
+    : <p className={p2.notice} role="status">{t('common.loading')}</p>
   const configured = info.configured ?? ''
   return (
     <div className={`${p2.setting} ${styles.executable}`}>
@@ -87,11 +92,16 @@ export function SparseCheckoutSettings({ repoId, onMutated }: { repoId: string; 
   const [paths, setPaths] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [pending, setPending] = useState<{ update: SparseUpdate; preview?: Awaited<ReturnType<typeof sparsePreview>> } | null>(null)
 
   useEffect(() => {
     let active = true
-    void sparseView(repoId).then((value) => { if (active) setView(value) }).catch(() => undefined)
+    void sparseView(repoId).then((value) => {
+      if (!active) return
+      setView(value)
+      setPaths(value.paths?.join('\n') ?? '')
+    }).catch((cause) => { if (active) setError(errorMessage(cause)) })
     return () => { active = false }
   }, [repoId])
 
@@ -99,6 +109,7 @@ export function SparseCheckoutSettings({ repoId, onMutated }: { repoId: string; 
     const chosen = paths.split(/\r?\n/).map((path) => path.trim()).filter(Boolean)
     setBusy(true)
     setError(null)
+    setSaved(false)
     try {
       const preview = await sparsePreview(repoId, chosen)
       setPending({ update: { kind: 'set', paths: chosen }, preview })
@@ -113,10 +124,13 @@ export function SparseCheckoutSettings({ repoId, onMutated }: { repoId: string; 
     if (!pending) return
     setBusy(true)
     setError(null)
+    setSaved(false)
     try {
       const { data } = await sparseUpdate(repoId, pending.update)
       setView(data)
+      setPaths(data.paths?.join('\n') ?? '')
       setPending(null)
+      setSaved(true)
       onMutated()
     } catch (cause) {
       setPending(null)
@@ -126,39 +140,63 @@ export function SparseCheckoutSettings({ repoId, onMutated }: { repoId: string; 
     }
   }
 
-  if (!view) return null
+  if (!view) return error
+    ? <p className={p2.errorText} role="alert">{error}</p>
+    : <p className={p2.notice} role="status">{t('common.loading')}</p>
+
+  const currentPaths = view.paths?.join('\n') ?? ''
   return (
-    <div className={`${p2.setting} ${styles.sparse}`}>
-      <div>
-        <strong>{t('ops.sparse.title')}</strong>
-        <p>{t(view.enabled ? 'ops.sparse.enabled' : 'ops.sparse.disabled')}</p>
-        {error ? <p role="alert">{error}</p> : null}
-      </div>
-      <details className={styles.sparseOptions}>
-        <summary>{t('ops.sparse.edit')}</summary>
-        <div className={styles.editor}>
-          {view.rules.length ? <pre className={styles.rules}>{view.rules.join('\n')}</pre> : null}
-          <label className={p2.field}>
-            {t('ops.sparse.paths')}
-            <textarea value={paths} disabled={busy} onChange={(event) => setPaths(event.target.value)} />
-          </label>
-          <div className={p2.row}>
-            <button type="button" className={p2.secondary} disabled={busy}
-              onClick={() => void prepare()}>{t('ops.sparse.preview')}</button>
-            {view.enabled ? <>
-              <button type="button" className={p2.secondary} disabled={busy}
-                onClick={() => setPending({ update: { kind: 'reapply' } })}>{t('ops.sparse.reapply')}</button>
-              <button type="button" className={p2.secondary} disabled={busy}
-                onClick={() => setPending({ update: { kind: 'disable' } })}>{t('ops.sparse.disable')}</button>
-            </> : null}
+    <>
+      <p className={styles.intro}>{t('settings.sparse.intro')}</p>
+      <section className={styles.sparse} aria-label={t('ops.sparse.title')}>
+        <div className={styles.sparseSummary}>
+          <div className={styles.emblem}><AppIcon icon={FolderTree} size={19} /></div>
+          <div>
+            <strong>{t('settings.sparse.checkoutFiles')}</strong>
+            <p>{t(view.enabled ? 'ops.sparse.enabled' : 'ops.sparse.disabled')}</p>
           </div>
+          <span className={styles.state} data-enabled={view.enabled}>
+            {t(view.enabled ? 'settings.sparse.active' : 'settings.sparse.inactive')}
+          </span>
         </div>
-      </details>
+        <form onSubmit={(event) => { event.preventDefault(); void prepare() }}>
+          <div className={styles.sparseEditor}>
+            {view.enabled && view.paths == null && view.rules.length > 0 && (
+              <details>
+                <summary>{t('settings.sparse.currentRules')}</summary>
+                <pre className={styles.rules}>{view.rules.join('\n')}</pre>
+              </details>
+            )}
+            <label className={p2.field}>
+              {t('ops.sparse.paths')}
+              <textarea rows={4} value={paths} disabled={busy || pending !== null}
+                onChange={(event) => { setPaths(event.target.value); setSaved(false) }} />
+            </label>
+            {error && <p className={p2.errorText} role="alert">{error}</p>}
+            {saved && <p className={p2.notice} role="status">{t('settings.sparse.saved')}</p>}
+          </div>
+          <div className={styles.sparseActions}>
+            {view.enabled && <>
+              <button type="button" className={p2.secondary} disabled={busy || pending !== null}
+                onClick={() => setPending({ update: { kind: 'reapply' } })}>{t('ops.sparse.reapply')}</button>
+              <button type="button" className={p2.secondary} disabled={busy || pending !== null}
+                onClick={() => setPending({ update: { kind: 'disable' } })}>{t('ops.sparse.disable')}</button>
+            </>}
+            {paths !== currentPaths && (
+              <button type="button" className={p2.ghost} disabled={busy || pending !== null}
+                onClick={() => { setPaths(currentPaths); setError(null) }}>{t('common.cancel')}</button>
+            )}
+            <button type="submit" className={p2.primary} disabled={busy || pending !== null}>
+              <AppIcon icon={Eye} size={16} />{t('ops.sparse.preview')}
+            </button>
+          </div>
+        </form>
+      </section>
       <ConfirmBar open={pending !== null} title={t('ops.sparse.title')}
         consequence={pending?.preview
           ? t('ops.sparse.hide', { count: pending.preview.hiddenCount })
           : t(pending?.update.kind === 'disable' ? 'ops.sparse.disable' : 'ops.sparse.reapply')}
-        confirmLabel={t('common.save')} busy={busy}
+        confirmLabel={t('settings.sparse.apply')} busy={busy}
         confirmDisabled={Boolean(pending?.preview?.collisions.length)}
         onCancel={() => setPending(null)} onConfirm={() => void apply()}>
         {pending?.preview?.examples.length ? <ul>
@@ -169,6 +207,6 @@ export function SparseCheckoutSettings({ repoId, onMutated }: { repoId: string; 
         </p> : null}
         {view.enabled && pending?.update.kind === 'set' ? <p>{t('ops.sparse.replace')}</p> : null}
       </ConfirmBar>
-    </div>
+    </>
   )
 }

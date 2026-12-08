@@ -1,3 +1,13 @@
+import type { RepoView } from '../types/git'
+
+export const FORGE_NAMES = { gitlab: 'GitLab', github: 'GitHub', azure: 'Azure DevOps' } as const
+export type ForgeProvider = keyof typeof FORGE_NAMES
+
+export function repoLabel(view: RepoView, repos: RepoView[]): string {
+  return repos.some(({ repo }) => repo.repoId !== view.repo.repoId && repo.name === view.repo.name)
+    ? view.repo.worktree : view.repo.name
+}
+
 type NamedProject = {
   name: string
   pathWithNamespace: string

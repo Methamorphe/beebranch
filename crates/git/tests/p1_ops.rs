@@ -1464,12 +1464,16 @@ fn sparse_checkout_keeps_root_files_and_refuses_to_hide_local_changes() {
     fixture.write("two/hide.txt", "hidden\n");
     let view = beebranch_git::sparse::set(runner, fixture.path(), &paths).unwrap();
     assert!(view.enabled);
+    assert_eq!(view.paths.as_deref(), Some(paths.as_slice()));
+    let reapplied = beebranch_git::sparse::update(runner, fixture.path(), false).unwrap();
+    assert_eq!(reapplied.paths.as_deref(), Some(paths.as_slice()));
     assert!(fixture.path().join("a.txt").is_file());
     assert!(fixture.path().join("one/[literal].txt").is_file());
     assert!(!fixture.path().join("one/other.txt").exists());
     assert!(!fixture.path().join("two/hide.txt").exists());
     let full = beebranch_git::sparse::update(runner, fixture.path(), true).unwrap();
     assert!(!full.enabled);
+    assert_eq!(full.paths, Some(Vec::new()));
     assert!(fixture.path().join("two/hide.txt").is_file());
 }
 

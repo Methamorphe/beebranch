@@ -203,6 +203,9 @@ const messages = {
   'shell.repoBar.fetchTitle': 'Fetch every remote',
   'shell.repoBar.pullTitle': 'Fetch and integrate the commits of the remote branch',
   'shell.repoBar.pushTitle': 'Send the commits of the current branch',
+  'shell.repoBar.pushNoRemote': 'Add a remote in the Remote branches section, then click Push.',
+  'shell.repoBar.pushUnborn': 'Create a first commit before publishing this branch.',
+  'shell.repoBar.pushDetached': 'Switch to a local branch or create one before publishing.',
   'shell.repoBar.publishTitle':
     'Publish the current branch to the remote and record its upstream',
   'shell.repoBar.branchTitle': 'Create a branch in the graph',

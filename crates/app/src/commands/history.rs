@@ -1,6 +1,7 @@
 //! Merge, rebase, conflict resolution and abort/continue commands.
 
 use beebranch_core::{AppError, Confirmation, DestructiveAction};
+use beebranch_git::hard_reset::{self, HardResetPreview};
 use beebranch_git::history::{self, HistoryOutcome, MergeFastForward};
 use beebranch_git::session::InvalidationArea;
 use beebranch_git::undo::{self, Fingerprint, RestoreMode, ReversibleAction};
@@ -195,6 +196,89 @@ pub async fn history_reset(
                 redo: Some(undo::restore_to(after, mode)),
             });
             Ok((outcome, history_areas(), builder))
+        },
+    )
+    .await
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardResetPreviewRequest {
+    repo_id: String,
+    revision: String,
+}
+
+#[tauri::command]
+pub async fn history_hard_reset_preview(
+    state: State<'_, AppState>,
+    request: HardResetPreviewRequest,
+) -> Result<HardResetPreview, AppError> {
+    let session = state.session(&request.repo_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let discovery = beebranch_git::discover::discover(session.runner(), session.worktree())?;
+        hard_reset::preview(session.runner(), &discovery, &request.revision)
+    })
+    .await
+    .map_err(crate::error::join_error)?
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardResetRequest {
+    repo_id: String,
+    revision: String,
+    token: String,
+    confirmation: Confirmation,
+}
+
+#[tauri::command]
+pub async fn history_hard_reset(
+    state: State<'_, AppState>,
+    request: HardResetRequest,
+) -> Result<MutationResult<HistoryOutcome>, AppError> {
+    request.confirmation.verify(DestructiveAction::ResetHard)?;
+    let session = state.session(&request.repo_id)?;
+    let label = format!("reset hard {}", request.revision);
+    run_undoable_mutation(
+        session,
+        state.store.clone(),
+        history_meta("reset.hard", label.clone()),
+        move |runner, discovery| {
+            let result = hard_reset::apply(
+                runner,
+                discovery,
+                &request.revision,
+                &request.token,
+                &new_operation_id("reset"),
+            )?;
+            let builder: crate::commands::util::UndoBuilder = Box::new(move |before, after| {
+                let restore = undo::restore_to(before, RestoreMode::Hard);
+                let (undo, redo) = if let Some(sha) = result.stash {
+                    (
+                        ReversibleAction::Sequence {
+                            actions: vec![
+                                restore,
+                                ReversibleAction::ApplyStash {
+                                    selector: result.recovery_ref,
+                                    expected_sha: sha,
+                                    drop: false,
+                                    expected_status_hash: None,
+                                },
+                            ],
+                        },
+                        None,
+                    )
+                } else {
+                    (restore, Some(undo::restore_to(after, RestoreMode::Hard)))
+                };
+                UndoDraft {
+                    kind: "reset.hard".into(),
+                    label,
+                    undo,
+                    redo,
+                }
+            });
+            Ok((result.history, history_areas(), builder))
         },
     )
     .await

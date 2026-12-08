@@ -54,7 +54,18 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       if (command === 'branch_create') {
         return { data: { name: args.request.name, exists:false, current:true, merged:false, ahead:0, behind:0, worktreeDirty:false }, generation:4 }
       }
+      if (command === 'history_hard_reset_preview') {
+        return {branch:'main', target:args.request.revision, staged:['staged.txt'],
+          unstaged:['local.txt'], collisions:window.__hardResetCollision ? ['build/cache'] : [], token:'reviewed-reset'}
+      }
+      if (command === 'history_hard_reset') return {data:null, generation:4}
+      if (command === 'sync_push') {
+        return { data:{ kind:'push', output:'', cancelled:false }, generation:4 }
+      }
       const result = await original(command, args)
+      if (command === 'branch_integration_preview' && window.__workspaceFastForwardMoved) {
+        return { ...result, fastForward:false, behind:1 }
+      }
       if (command === 'diff_get' && window.__workspaceSingleDiff) result.data.files = result.data.files.slice(0, 1)
       if (command === 'repo_refresh') result.generation = window.__workspaceRefresh = (window.__workspaceRefresh ?? 90) + 1
       if (command === 'graph_page' && result.rows?.length) result.rows[0] = { ...result.rows[0], stash:'stash@{0}' }
@@ -546,6 +557,63 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       && call[1].request.confirmation.acknowledged === true && !document.querySelector('[role="alertdialog"]')
   })()`)
 
+  const openFeatureContext = async () => {
+    await evaluate(client, `(() => {
+      const row = document.querySelector('[data-repository-section="local"] [data-ref="refs/heads/feature"]')
+      row.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX:220, clientY:350}))
+    })()`)
+    await waitFor(client, `Boolean(document.querySelector('[role="menu"]'))`, 'feature context menu')
+  }
+  await openFeatureContext()
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'eligible context fast-forward')
+  await check('context-merge-targets-current-branch', `document.querySelector('[role="menu"]').innerText.includes('Fusionner feature dans main')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')].find((item) => item.textContent.trim() === 'Fusionner feature dans main').click()`)
+  await waitFor(client, `(window.__workspaceCalls ?? []).filter(([cmd,args]) => cmd === 'branch_integration_start' && args.request.mode === 'merge' && args.request.fastForward === 'never' && args.request.source === 'feature' && args.request.target === 'main').length === 2`, 'right-click merges into current branch')
+  await openFeatureContext()
+  await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')].find((item) => item.textContent.trim() === 'Rebaser main sur feature').click()`)
+  await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'reviewed context rebase')
+  await check('rebase-requires-review', `!window.__workspaceCalls.some(([cmd,args]) => cmd === 'branch_integration_start' && args.request.mode === 'rebase')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((item) => item.textContent.trim() === 'Rebaser').click()`)
+  await waitFor(client, `window.__workspaceCalls.some(([cmd,args]) => cmd === 'branch_integration_start' && args.request.mode === 'rebase' && args.request.source === 'main' && args.request.target === 'feature' && args.request.expected?.sourceSha && args.request.expected?.targetSha)`, 'rebase pins both reviewed tips')
+  await openFeatureContext()
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'fast-forward initially available')
+  await evaluate(client, `(() => {
+    window.__workspaceFastForwardMoved = true
+    const action = [...document.querySelectorAll('[role="menu"] button')]
+      .find((item) => item.textContent.includes('Avance rapide : main sur feature'))
+    action.click()
+  })()`)
+  await waitFor(client, `document.body.innerText.includes('L’avance rapide n’est plus possible')`, 'branches diverged after the menu opened')
+  await check('stale-fast-forward-does-not-run-merge', `window.__workspaceCalls.filter(([cmd,args]) =>
+    cmd === 'branch_integration_start' && args.request.fastForward === 'only').length === 1`)
+  await evaluate(client, `window.__workspaceFastForwardMoved = false`)
+
+  const openHardReset = async () => {
+    await openFeatureContext()
+    await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')]
+      .find((button) => button.textContent.includes('Réinitialiser main sur ce commit')).click()`)
+    await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')]
+      .find((button) => button.textContent.includes('Hard — réinitialise')).click()`)
+    await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('staged.txt')`, 'hard reset preview')
+  }
+  await evaluate(client, 'window.__hardResetCollision = true')
+  await openHardReset()
+  await check('hard-reset-refuses-a-collision-before-confirmation', `(() => {
+    const dialog = document.querySelector('[role="alertdialog"]')
+    return dialog.innerText.includes('build/cache')
+      && [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Réinitialiser (hard)').disabled
+      && !window.__workspaceCalls.some(([command]) => command === 'history_hard_reset')
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')]
+    .find((button) => button.textContent === 'Annuler').click()`)
+  await evaluate(client, 'window.__hardResetCollision = false')
+  await openHardReset()
+  await check('hard-reset-requires-explicit-confirmation', `!window.__workspaceCalls.some(([command]) => command === 'history_hard_reset')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')]
+    .find((button) => button.textContent === 'Réinitialiser (hard)').click()`)
+  await waitFor(client, `window.__workspaceCalls.some(([command,args]) => command === 'history_hard_reset'
+    && args.request.token === 'reviewed-reset' && args.request.confirmation.acknowledged)`, 'apply reviewed hard reset')
+
   await click('[data-repository-section="stash"] button[aria-expanded]')
   await click('[data-stash="stash@{0}"]')
   await check('stash-selects-in-graph', `document.querySelector('[data-stash="stash@{0}"]').getAttribute('aria-current') === 'true' && !document.querySelector('[data-repository-tool="stash"], [data-central-editor]')`)
@@ -904,11 +972,12 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const dialog = document.querySelector('[role="alertdialog"]')
     return dialog.innerText.includes('Publier la branche feature')
       && dialog.innerText.includes('origin/feature')
-      && dialog.innerText.includes('upstream')
+      && dialog.innerText.includes('Tirer depuis cette branche par défaut')
       && !(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'feature')
   })()`)
+  await delay(175)
   await screenshot('workspace-publish-dialog.png')
-  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.includes('Pousser et créer origin/feature'))).click()`)
+  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche')).click()`)
   await waitFor(client, `(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'feature' && args.request.setUpstream === true)`, 'publish branch push')
   await waitFor(client, `document.querySelector('[role="alertdialog"]') === null`, 'publish dialog closed')
   await check('branch-publish-sets-upstream', `true`)
@@ -933,7 +1002,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       && !(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'publish/inline')
   })()`)
   await screenshot('workspace-branch-created-publish.png')
-  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.includes('Pousser et créer origin/publish/inline'))).click()`)
+  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche')).click()`)
   await waitFor(client, `(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'publish/inline' && args.request.setUpstream === true)`, 'branch creation publish push')
 
   // A push Git can send as-is leaves nothing to decide: the summary bar only
@@ -961,7 +1030,24 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `(() => {
     window.__publishOriginalInvoke = window.__TAURI_INTERNALS__.invoke
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === 'remote_add') {
+        window.__originConfigured = args.request.name === 'origin'
+        return { data:[], generation:6 }
+      }
+      if (command === 'sync_push') {
+        window.__workspaceCalls.push([command, args])
+        if (window.__publishShouldFail) throw {
+          code:'auth.ssh_key', category:'auth', retryable:false, message:'La clé SSH a été refusée.',
+        }
+        await new Promise((resolve) => { window.__finishFirstPush = resolve })
+        return { data:{ kind:'push', output:'', cancelled:false }, generation:6 }
+      }
       const result = await window.__publishOriginalInvoke(command, args)
+      if (command === 'refs_get') {
+        return { ...result, data:{ ...result.data, remotes:[],
+          entries:result.data.entries.filter((entry) => entry.kind !== 'remoteBranch'),
+          remoteUrls:window.__originConfigured ? [{name:'origin', url:'https://example.test/empty.git', direction:'push'}] : [] } }
+      }
       if ((command === 'repo_get_state' || command === 'repo_refresh') && result?.state?.head?.kind === 'branch') {
         return { ...result, state:{ ...result.state, head:{ ...result.state.head, upstream: undefined } } }
       }
@@ -971,15 +1057,45 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     return true
   })()`)
   await delay(250)
-  await evaluate(client, `([...document.querySelectorAll('[aria-label="Actions Git"] button')].find((button) => button.textContent.trim() === 'Push')).click()`)
+  const toolbarPush = `[...document.querySelectorAll('[aria-label="Actions Git"] button')].find((button) => button.textContent.trim() === 'Push')`
+  await evaluate(client, `(${toolbarPush}).click()`)
+  await waitFor(client, `document.querySelector('[data-channel="app-error"]')?.textContent.includes('Ajoutez un remote')`, 'no remote gives a visible instruction')
+  await check('toolbar-push-without-remote-keeps-the-graph', `Boolean(${toolbarPush}) && !document.querySelector('[role="alertdialog"]')`)
+  await click('[data-channel="app-error"] button[aria-label="Fermer"]')
+  await click('[data-repository-section="remotes"] [data-add]')
+  await waitFor(client, `Boolean(document.querySelector('[role="dialog"] #remote-dialog-title'))`, 'add origin from the repository explorer')
+  await evaluate(client, `(() => {
+    const dialog = document.querySelector('[role="dialog"]')
+    const inputs = dialog.querySelectorAll('input')
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    for (const [index, value] of ['origin', 'https://example.test/empty.git'].entries()) {
+      set.call(inputs[index], value)
+      inputs[index].dispatchEvent(new Event('input', { bubbles:true }))
+    }
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === 'Ajouter').click()`)
+  await waitFor(client, `window.__originConfigured && !document.querySelector('[role="dialog"] #remote-dialog-title')`, 'save an origin with no remote-tracking refs')
+  await evaluate(client, `(${toolbarPush}).click()`)
   await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'toolbar publish dialog')
   await check('toolbar-push-asks-to-publish', `(() => {
     const dialog = document.querySelector('[role="alertdialog"]')
     return dialog.innerText.includes('Publier la branche main')
       && dialog.innerText.includes('origin/main')
   })()`)
-  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.includes('Pousser et créer origin/main'))).click()`)
+  await delay(175)
+  await screenshot('workspace-first-push-after-origin.png')
+  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche')).click()`)
+  await waitFor(client, `Boolean(window.__finishFirstPush) && document.querySelector('[role="alertdialog"][aria-busy="true"]') !== null`, 'publication stays visible during push')
+  await check('toolbar-publish-stays-visible-and-disables-repeat', `[...document.querySelectorAll('[role="alertdialog"] button')].every((button) => button.disabled) && (${toolbarPush}).disabled`)
+  await evaluate(client, `window.__finishFirstPush()`)
   await waitFor(client, `(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'main' && args.request.setUpstream === true)`, 'toolbar publish push')
+  await waitFor(client, `!document.querySelector('[role="alertdialog"]') && document.querySelector('[data-channel="repobar-notice"]')?.textContent.includes('Branche main poussée vers origin')`, 'toolbar publish reports success')
+  await evaluate(client, `window.__publishShouldFail = true; (${toolbarPush}).click()`)
+  await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'retry publication target')
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche').click()`)
+  await waitFor(client, `!document.querySelector('[role="alertdialog"]') && document.querySelector('[data-channel="app-error"]')?.textContent.includes('La clé SSH a été refusée')`, 'toolbar publish reports a failed push')
+  await check('toolbar-publish-failure-keeps-the-graph', `Boolean(${toolbarPush})`)
+  await click('[data-channel="app-error"] button[aria-label="Fermer"]')
   await evaluate(client, `(() => {
     window.__TAURI_INTERNALS__.invoke = window.__publishOriginalInvoke
     window.__emitTauriEvent('repo://changed', { repoId:'repo_demo', generation:5, areas:['state'] })
@@ -1162,7 +1278,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     let settings = { enabled: false, production: 'main', integration: 'develop' }
     window.__TAURI_INTERNALS__.invoke = (command, args) => {
       if (command === 'git_executable') return Promise.resolve({ active: '/usr/bin/git', version: '2.51.0', fallback: false })
-      if (command === 'sparse_view') return Promise.resolve({ enabled: true, rules: ['/*', '!/*/', '/src'] })
+      if (command === 'sparse_view') return Promise.resolve({ enabled: true, rules: ['/*', '!/*/', '/src'], paths: ['src'] })
       if (command === 'sparse_preview') return Promise.resolve({ hiddenCount: 2, examples: ['docs/review.md'], collisions: ['docs/draft.md'] })
       if (command === 'refs_get') return Promise.resolve(window.__workflowInvoke(command, args)).then((result) => {
         const main = result.data.entries.find(({ fullName }) => fullName === 'refs/heads/main')
@@ -1187,19 +1303,22 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     return true
   })()`)
   await click('#settings-tab-git')
-  await waitFor(client, `document.body.innerText.includes('/usr/bin/git') && document.querySelector('[aria-label="Gitflow"]') !== null`, 'Git workflow settings')
+  await waitFor(client, `document.body.innerText.includes('/usr/bin/git')`, 'application Git settings')
+  await check('repository-settings-are-first', `document.querySelector('[role="tablist"] [role="tab"]').id === 'settings-tab-identity'`)
+  await check('global-git-settings-exclude-repository-actions', `!document.querySelector('[aria-label="Gitflow"], [aria-label="Extraction sélective"]')`)
+  await click('#settings-tab-gitflow')
+  await waitFor(client, `document.querySelector('[aria-label="Gitflow"]') !== null`, 'Gitflow repository settings')
   await check('gitflow-disabled-hides-configuration', `!document.querySelector('[aria-label="Gitflow"] select')`)
   await evaluate(client, `[...document.querySelectorAll('[aria-label="Gitflow"] button')].find((button) => button.textContent.trim() === 'Activer Gitflow').click()`)
   await waitFor(client, `document.querySelector('[aria-label="Gitflow"] select') !== null`, 'Gitflow activation')
   await check('gitflow-activates-conventional-branches-in-one-click', `window.__workflowCalls.some(({ kind, enabled, production, integration }) =>
     kind === 'configure' && enabled && production === 'main' && integration === 'develop')`)
-  await check('sparse-editor-starts-collapsed', `[...document.querySelectorAll('summary')].find((summary) =>
-    summary.textContent.trim() === 'Modifier les chemins')?.parentElement.open === false`)
-  await evaluate(client, `[...document.querySelectorAll('summary')].find((summary) => summary.textContent.trim() === 'Modifier les chemins').click()`)
-  await evaluate(client, `window.__gitflowTop = document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top`)
+  await click('#settings-tab-sparse')
+  await waitFor(client, `document.querySelector('#settings-panel-sparse textarea')?.value === 'src'`, 'sparse checkout paths')
+  await evaluate(client, `window.__sparseTop = document.querySelector('#settings-panel-sparse textarea').getBoundingClientRect().top`)
   await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Prévisualiser les règles').click()`)
   await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('docs/draft.md')`, 'sparse collision preview')
-  await check('confirmation-does-not-shift-settings', `document.querySelector('[aria-label="Gitflow"]').getBoundingClientRect().top === window.__gitflowTop`)
+  await check('confirmation-does-not-shift-settings', `document.querySelector('#settings-panel-sparse textarea').getBoundingClientRect().top === window.__sparseTop`)
   await delay(160)
   await screenshot('workspace-confirmation-card.png')
   await client.send('Emulation.setDeviceMetricsOverride', {
@@ -1212,8 +1331,10 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await client.send('Emulation.setDeviceMetricsOverride', {
     width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
   })
-  await check('sparse-collision-disables-apply', `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Enregistrer').disabled`)
+  await check('sparse-collision-disables-apply', `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Appliquer au dépôt').disabled`)
   await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
+  await click('#settings-tab-gitflow')
+  await waitFor(client, `document.querySelector('[aria-label="Gitflow"] select') !== null`, 'configured Gitflow')
   await evaluate(client, `(() => {
     const field = [...document.querySelectorAll('[aria-label="Gitflow"] label')].find((label) => label.textContent.trim() === 'Nom de la branche').querySelector('input')
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'review')
@@ -1242,6 +1363,55 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'H', code: 'KeyH', windowsVirtualKeyCode: 72, modifiers: 4 | 8 })
   await delay(150)
   await check('graph-head-shortcut-reveals-head', `document.querySelector('canvas').parentElement.scrollTop < 400`)
+  // Match the native debug window's default width, then verify the menu and
+  // the author column through the rendered graph instead of the preference alone.
+  await client.send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false })
+  await delay(120)
+  const authorHeader = `document.querySelector('[data-column="author"]')`
+  const graphOptions = '[aria-label="Options d’affichage du graphe"]'
+  await check('graph-author-visible-at-native-default-size', `(() => {
+    const author = ${authorHeader}
+    const clip = author.closest('[data-role="graph-head"]').getBoundingClientRect()
+    const rect = author.getBoundingClientRect()
+    return author.textContent === 'Auteur' && rect.width >= 88 && rect.right <= clip.right + 1
+  })()`)
+  await click(`button${graphOptions}`)
+  await waitFor(client, `Boolean(document.querySelector('div${graphOptions}:popover-open'))`, 'graph display options')
+  const option = (name) => `[...document.querySelectorAll('div${graphOptions}:popover-open label')].find((label) => label.textContent.includes(${JSON.stringify(name)}))?.querySelector('input')`
+  await waitFor(client, `!(${option('Mettre en évidence mes commits')}).disabled`, 'commit identity for highlighting')
+  await check('graph-menu-explains-selection-and-identity', `(() => {
+    const menu = document.querySelector('div${graphOptions}:popover-open')
+    return menu.innerText.includes('un par un') && menu.innerText.includes('alice@example.test')
+  })()`)
+  await screenshot('workspace-graph-options.png')
+  await check('graph-highlight-explains-when-no-commit-matches', `document.querySelector('div${graphOptions}:popover-open').innerText.includes('Aucun commit chargé n’a alice@example.test comme adresse d’auteur')`)
+  await evaluate(client, `(${option('Afficher la colonne Auteur')}).click()`)
+  await check('graph-author-toggle-hides-the-column', `!${authorHeader}.textContent && !(${option('Afficher la colonne Auteur')}).checked`)
+  await waitFor(client, `JSON.parse(window.__preferenceStore['ui.layout']).graphAuthorVisible === false`, 'save author visibility')
+  await evaluate(client, `(${option('Afficher la colonne Auteur')}).click()`)
+  await check('graph-author-toggle-restores-the-column', `${authorHeader}.textContent === 'Auteur' && (${option('Afficher la colonne Auteur')}).checked`)
+  await evaluate(client, `(${option('Sélectionner plusieurs commits')}).click()`)
+  await client.send('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 })
+  await client.send('Input.dispatchKeyEvent', { type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 })
+  for (const index of [1, 2]) {
+    const point = await evaluate(client, `(() => {
+      const canvas = document.querySelector('canvas')
+      const columns = document.querySelector('[data-role="graph-columns"]')
+      return {
+        x:columns.children[2].getBoundingClientRect().left + 20,
+        y:canvas.getBoundingClientRect().top + (${index} + 0.5) * Number(canvas.dataset.rowHeight),
+      }
+    })()`)
+    await client.send('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...point })
+    await client.send('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...point })
+  }
+  await check('graph-multi-select-picks-two-without-modifiers', `document.body.innerText.includes('2 commit(s) sélectionné(s)')`)
+  await click(`button${graphOptions}`)
+  await evaluate(client, `(${option('Sélectionner plusieurs commits')}).click()`)
+  await evaluate(client, `(${option('Afficher la colonne Auteur')}).click()`)
+  await evaluate(client, `[...document.querySelectorAll('div${graphOptions}:popover-open button')].find((button) => button.textContent.includes('Rétablir les colonnes')).click()`)
+  await check('graph-reset-restores-author-and-closes-menu', `${authorHeader}.textContent === 'Auteur' && !document.querySelector('div${graphOptions}:popover-open')`)
+  await client.send('Emulation.setDeviceMetricsOverride', { width:1440, height:900, deviceScaleFactor:1, mobile:false })
   const { runHubsSmoke } = await import('./hubs-smoke.mjs')
   await runHubsSmoke({ client, evaluate, screenshot, waitFor, delay, check, click })
   for (const width of [1440,1024,390]) {

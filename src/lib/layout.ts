@@ -10,6 +10,7 @@ export type LayoutPreferences = {
   sidebar: number
   inspector: number
   graph: GraphColumnWidths | null
+  graphAuthorVisible: boolean
 }
 
 export const SIDEBAR_MIN = 180
@@ -18,6 +19,8 @@ export const INSPECTOR_MIN = 300
 export const INSPECTOR_MAX = 760
 /** Absolute floor when fitting into a viewport: the user may still hide a column. */
 export const MIN_MESSAGE_WIDTH = 160
+export const DEFAULT_AUTHOR_WIDTH = 130
+export const MIN_VISIBLE_AUTHOR_WIDTH = 88
 export const COLUMN_FLOORS: GraphColumnWidths = {
   refs: 0,
   graph: 56,
@@ -41,7 +44,7 @@ export function defaultInspectorWidth() {
 }
 
 export function defaultLayout(): LayoutPreferences {
-  return { sidebar: 210, inspector: defaultInspectorWidth(), graph: null }
+  return { sidebar: 210, inspector: defaultInspectorWidth(), graph: null, graphAuthorVisible: true }
 }
 
 /** Clamp each column to its floor and ceiling without fitting a viewport. */
@@ -70,6 +73,7 @@ export function graphContentWidth(
 export function clampColumnWidths(
   width: number,
   wanted: GraphColumnWidths,
+  floors: GraphColumnWidths = COLUMN_FLOORS,
 ): GraphColumnWidths {
   const next = boundColumnWidths(wanted)
   let excess =
@@ -77,11 +81,29 @@ export function clampColumnWidths(
     (width - MIN_MESSAGE_WIDTH)
   for (const key of ['author', 'refs', 'date', 'graph'] as const) {
     if (excess <= 0) break
-    const removable = Math.max(0, Math.min(excess, next[key] - COLUMN_FLOORS[key]))
+    const removable = Math.max(0, Math.min(excess, next[key] - floors[key]))
     next[key] -= removable
     excess -= removable
   }
   return next
+}
+
+/** Fit the display without changing the saved widths. Scroll below the readable floors. */
+export function graphDisplayColumns(
+  width: number,
+  wanted: GraphColumnWidths,
+  authorVisible: boolean,
+): GraphColumnWidths {
+  const columns = boundColumnWidths({
+    ...wanted,
+    author: authorVisible ? Math.max(MIN_VISIBLE_AUTHOR_WIDTH, wanted.author || DEFAULT_AUTHOR_WIDTH) : 0,
+  })
+  return clampColumnWidths(width, columns, {
+    refs: 96,
+    graph: 96,
+    author: authorVisible ? MIN_VISIBLE_AUTHOR_WIDTH : 0,
+    date: COLUMN_FLOORS.date,
+  })
 }
 
 function readWidth(value: unknown, fallback: number, min: number, max: number) {
@@ -113,7 +135,8 @@ export function parseLayout(raw: string | null): LayoutPreferences {
         graph = {
           refs: readWidth(values.refs, COLUMN_FLOORS.refs, COLUMN_FLOORS.refs, COLUMN_CEILINGS.refs),
           graph: readWidth(values.graph, COLUMN_FLOORS.graph, COLUMN_FLOORS.graph, COLUMN_CEILINGS.graph),
-          author: readWidth(values.author, COLUMN_FLOORS.author, COLUMN_FLOORS.author, COLUMN_CEILINGS.author),
+          author: readWidth(values.author === 0 ? DEFAULT_AUTHOR_WIDTH : values.author,
+            DEFAULT_AUTHOR_WIDTH, MIN_VISIBLE_AUTHOR_WIDTH, COLUMN_CEILINGS.author),
           date: readWidth(values.date, COLUMN_FLOORS.date, COLUMN_FLOORS.date, COLUMN_CEILINGS.date),
         }
       }
@@ -122,6 +145,7 @@ export function parseLayout(raw: string | null): LayoutPreferences {
       sidebar: readWidth(record.sidebar, base.sidebar, SIDEBAR_MIN, SIDEBAR_MAX),
       inspector: readWidth(record.inspector, base.inspector, INSPECTOR_MIN, INSPECTOR_MAX),
       graph,
+      graphAuthorVisible: record.graphAuthorVisible !== false,
     }
   } catch {
     return base

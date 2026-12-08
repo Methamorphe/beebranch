@@ -26,6 +26,7 @@ import {
   historyRebaseRange,
   historySquashMerge,
   historyCherryPick,
+  historyHardReset,
   historyReset,
   historyRevert,
   openExternalUrl,
@@ -51,7 +52,7 @@ import {
   type DiffRequest,
 } from '../ipc/commands'
 import { save as saveNativeDialog } from '@tauri-apps/plugin-dialog'
-import { errorMessage, presentError } from '../ipc/client'
+import { errorCode, errorMessage, presentError } from '../ipc/client'
 import { recoveryFor } from '../lib/errorRecovery'
 import { formatNumber, useI18n } from '../i18n'
 import { isCheckoutableRef, resolveGraphRef, shortRevision } from '../lib/graphRefs'
@@ -60,6 +61,8 @@ import {
   localTracking,
   pushDestinations,
   repositoryRemotes,
+  remoteTrackingBranchName,
+  splitTrackingUpstream,
   suggestLocalName,
   upstreamChoices,
   type PushDestination,
@@ -118,6 +121,7 @@ import { PatchesPanel } from './PatchesPanel'
 import { PipelinesPanel } from './PipelinesPanel'
 import { ProfilesPanel, type SettingsTab } from './ProfilesPanel'
 import { PublishBranchBar, type PublishChoice, type PublishTarget } from './PublishBranchBar'
+import { HardResetBar } from './HardResetBar'
 import {
   MergeRemoteBar,
   RemoteCheckoutBar,
@@ -135,6 +139,8 @@ import { ReviewRequestsPanel } from './ReviewRequestsPanel'
 import { CommitPanel } from './CommitPanel'
 import { TerminalPanel } from './TerminalPanel'
 import { DiffViewer, type DocumentReader, type ImageReader } from './DiffViewer'
+import type { ForgeHubTab } from './ForgeHubHeader'
+import type { ForgeProvider } from '../lib/forgeProjects'
 import { IntegrationsPanel } from './IntegrationsPanel'
 import { azureForge, githubForge, gitlabForge, newReviewUrl } from '../lib/forge'
 
@@ -236,6 +242,12 @@ type Props = {
   onTerminalDockClose: () => void
   /** Which settings tab the gear or the account mark asked for. */
   settingsRequest?: { tab: SettingsTab; serial: number } | null
+  settingsRepositories: RepoView[]
+  integrationSection: ForgeHubTab
+  onIntegrationSection: (tab: ForgeHubTab) => void
+  onSelectIntegrationRepository: (repoId: string, forge: ForgeProvider) => void
+  onOpenForgeConnection: (forge: ForgeProvider) => void
+  onSelectSettingsRepository: (repoId: string, tab: SettingsTab) => void
   /** Opens the profiles tab from an identity error. */
   onOpenProfiles?: () => void
 }
@@ -300,18 +312,12 @@ type RefMenuState = {
   y: number
   renaming: boolean
   name: string
+  fastForward: boolean
 }
 
-/**
- * Remote that receives a push of this local branch. The backend runs
- * `git push <remote> <branch>`, so the pushed ref is always the local name;
- * the upstream only selects the remote.
- */
 function pushTarget(entry: RefEntry) {
-  const upstream = entry.upstream?.replace(/^refs\/remotes\//, '')
-  const [remote] = upstream?.split('/') ?? []
-  const name = remote || 'origin'
-  return { remote: name, target: `${name}/${entry.name}` }
+  const { remote, branch } = splitTrackingUpstream(entry.upstream) ?? { remote: 'origin', branch: entry.name }
+  return { remote, branch, target: `${remote}/${branch}` }
 }
 
 /**
@@ -365,6 +371,12 @@ export function Workbench({
   onPushRejected,
   onOpenProfiles,
   settingsRequest = null,
+  settingsRepositories,
+  integrationSection,
+  onIntegrationSection,
+  onSelectIntegrationRepository,
+  onOpenForgeConnection,
+  onSelectSettingsRepository,
   historyToolbar = null,
   terminalDock,
   onTerminalDockClose,
@@ -537,15 +549,21 @@ export function Workbench({
   const [highlightMine, setHighlightMine] = useState(() => {
     try { return window.localStorage.getItem(HIGHLIGHT_MINE_PREFERENCE) === '1' } catch { return false }
   })
-  const [userEmail, setUserEmail] = useState<string | null>(null)
+  const [graphIdentity, setGraphIdentity] = useState<{ repoId: string; email: string | null; failed?: boolean } | null>(null)
+  const graphUser = graphIdentity?.repoId === repoId ? graphIdentity : null
+  const userEmail = graphUser?.email ?? null
+  const graphHasMyCommits = useMemo(() => {
+    const email = userEmail?.toLowerCase()
+    return Boolean(email && graph.commits.some((commit) => commit.author.email.toLowerCase() === email))
+  }, [graph.commits, userEmail])
   useEffect(() => {
-    if (!highlightMine || !repoId) return
+    if (view !== 'graph' || !repoId) return
     let cancelled = false
     void commitConfig(repoId)
-      .then((config) => { if (!cancelled) setUserEmail(config.email || null) })
-      .catch(() => { if (!cancelled) setUserEmail(null) })
+      .then((config) => { if (!cancelled) setGraphIdentity({ repoId, email: config.email?.trim() || null }) })
+      .catch(() => { if (!cancelled) setGraphIdentity({ repoId, email: null, failed: true }) })
     return () => { cancelled = true }
-  }, [highlightMine, repoId])
+  }, [view, repoId])
   const toggleHighlightMine = (next: boolean) => {
     setHighlightMine(next)
     try { window.localStorage.setItem(HIGHLIGHT_MINE_PREFERENCE, next ? '1' : '0') } catch { /* per-session only */ }
@@ -666,6 +684,7 @@ export function Workbench({
   const [branchName, setBranchName] = useState('')
   /** Branch awaiting its first push, which also records the upstream. */
   const [publishTarget, setPublishTarget] = useState<PublishTarget | null>(null)
+  const [hardResetTarget, setHardResetTarget] = useState<{ repoId: string; branch: string; revision: string } | null>(null)
   const [remoteCheckout, setRemoteCheckout] = useState<RemoteCheckoutRequest | null>(null)
   const [mergeRemoteRequest, setMergeRemoteRequest] = useState<MergeRemoteRequest | null>(null)
   const [refMenu, setRefMenu] = useState<RefMenuState | null>(null)
@@ -1202,24 +1221,27 @@ export function Workbench({
     await push()
   }
 
-  const confirmPublish = (choice: PublishChoice) => {
+  const confirmPublish = async (choice: PublishChoice) => {
     const target = publishTarget
-    setPublishTarget(null)
     if (!repoId || !target) return
-    void runAction(
+    const branch = target.destinationBranch ?? target.branch
+    const source = branch === target.branch ? undefined : target.branch
+    await runAction(
       t('workbench.notice.branchPushed', {
-        branch: target.branch,
+        branch,
         remote: choice.remote,
       }),
       () =>
         syncPush({
           repoId,
           remote: choice.remote,
-          branch: target.branch,
+          branch,
+          source,
           setUpstream: choice.setUpstream,
         }),
-      { repoId, remote: choice.remote, branch: target.branch },
+      { repoId, remote: choice.remote, branch, sourceBranch: source },
     )
+    setPublishTarget((current) => current === target ? null : current)
   }
 
   const previousBranchRequest = useRef(branchRequest)
@@ -1361,12 +1383,27 @@ export function Workbench({
 
   const openRefMenu = (entry: RefEntry, x: number, y: number) => {
     setRemoteMenu(null)
-    setRefMenu({ entry, x, y, renaming: false, name: entry.name })
+    const menu: RefMenuState = { entry, x, y, renaming: false, name: entry.name, fastForward: false }
+    setRefMenu(menu)
+    const active = refs?.entries.find((ref) => ref.kind === 'branch' && ref.isHead)
+    if (!repoId || !active || entry.isHead || entry.symref
+      || (entry.kind !== 'branch' && entry.kind !== 'remoteBranch')) return
+    void branchIntegrationPreview({
+      repoId,
+      source: integrationRevision(entry),
+      target: integrationRevision(active),
+      mode: 'merge',
+    }).then((preview) => {
+      if (preview.applicable && preview.fastForward) {
+        setRefMenu((current) => current === menu ? { ...menu, fastForward: true } : current)
+      }
+    }).catch(() => undefined)
   }
 
-  const pushBranchTo = (entry: RefEntry, remote: string, exists: boolean) => {
+  const pushBranchTo = (entry: RefEntry, remote: string, exists: boolean, branch = entry.name) => {
     if (!repoId) return
     setRefMenu(null)
+    setDropMenu(null)
     // A remote that does not have the branch yet needs an explicit publish.
     // Tracking changes only when the checkbox says so, so a second remote
     // does not replace the upstream the branch already follows.
@@ -1380,20 +1417,24 @@ export function Workbench({
       })
       return
     }
-    void confirmPush({ repoId, remote, branch: entry.name }).then((confirmed) => {
+    const source = branch === entry.name ? undefined : entry.name
+    void confirmPush({ repoId, remote, branch, source }).then((confirmed) => {
       if (!confirmed) return
       void runAction(
-        t('workbench.notice.branchPushed', { branch: entry.name, remote }),
-        () => syncPush({ repoId, remote, branch: entry.name, setUpstream: false }),
-        { repoId, remote, branch: entry.name },
+        t('workbench.notice.branchPushed', { branch, remote }),
+        () => syncPush({ repoId, remote, branch, source, setUpstream: false }),
+        { repoId, remote, branch, sourceBranch: source },
       )
     })
   }
 
-  const applyUpstream = (branch: RefEntry, upstream: string) => {
+  const applyUpstream = (branch: RefEntry, upstream?: string) => {
     if (!repoId) return
     setRefMenu(null)
-    void runAction(t('workbench.notice.upstreamSet', { branch: branch.name, upstream }), () =>
+    const notice = upstream
+      ? t('workbench.notice.upstreamSet', { branch: branch.name, upstream: upstream.replace(/^refs\/remotes\//, '') })
+      : t('workbench.notice.upstreamUnset', { branch: branch.name })
+    void runAction(notice, () =>
       branchUpstream({ repoId, branch: branch.name, upstream }),
     )
   }
@@ -1448,7 +1489,7 @@ export function Workbench({
     }
   }
 
-  /** Run the integration and report its outcome; `true` on success. */
+  /** Report whether integration completed or paused on a conflict. */
   const applyIntegration = async (
     source: RefEntry,
     target: RefEntry,
@@ -1466,10 +1507,12 @@ export function Workbench({
         target: integrationRevision(target),
         mode,
         fastForward,
+        expected: { sourceSha: preview.sourceSha, targetSha: preview.targetSha },
         confirmation: { acknowledged: true },
       })
-      if (result.data.outcome.conflicted) openHistoryTool('conflicts')
       const stash = result.data.autoStash
+      const conflicted = result.data.outcome.conflicted || Boolean(stash?.conflicts.length)
+      if (conflicted) openHistoryTool('conflicts')
       const stashNote = stash
         ? stash.popped
           ? t('workbench.notice.localChangesRestored')
@@ -1491,7 +1534,7 @@ export function Workbench({
               : t('workbench.notice.mergeCommitNote')
           : ''
       setActionNotice(
-        (result.data.outcome.conflicted
+        (conflicted
           ? t('workbench.notice.conflictDuringIntegration', {
               operation:
                 mode === 'merge'
@@ -1508,8 +1551,9 @@ export function Workbench({
             })) + stashNote,
       )
       onMutated()
-      return true
+      return conflicted ? 'paused' : 'complete'
     } catch (cause) {
+      if (mode === 'rebase' && errorCode(cause) === 'history.preview_outdated') setPendingRebase(null)
       setActionError(presentError(cause))
       return false
     } finally {
@@ -1528,10 +1572,15 @@ export function Workbench({
     fastForward: MergeFastForward = 'auto',
   ) => {
     setDropMenu(null)
+    setRefMenu(null)
     setActionError(null)
     setActionNotice(null)
     const preview = await previewIntegration(source, target, 'merge')
     if (!preview) return false
+    if (fastForward === 'only' && !preview.fastForward) {
+      setActionError(t('workbench.error.fastForwardUnavailable'))
+      return false
+    }
     return applyIntegration(source, target, 'merge', fastForward, preview)
   }
 
@@ -1553,8 +1602,11 @@ export function Workbench({
     }
   }
 
-  const offerPush = (branch: string, remote: string) => {
-    setPublishTarget({ branch, remote, remotes: [remote], setUpstream: false })
+  const offerPush = (branch: string, target: RefEntry) => {
+    const remote = target.remote ?? target.name.split('/')[0]
+    const destinationBranch = remoteTrackingBranchName(target)
+    if (!remote || !destinationBranch) return
+    setPublishTarget({ branch, destinationBranch, remote, remotes: [remote], setUpstream: false })
   }
 
   /**
@@ -1575,7 +1627,7 @@ export function Workbench({
         return
       }
       const ok = await requestMerge(source, tracking, 'never')
-      if (ok && remote.remote) offerPush(tracking.name, remote.remote)
+      if (ok === 'complete') offerPush(tracking.name, remote)
       return
     }
     const remoteName = remote.remote ?? remote.name.split('/')[0] ?? ''
@@ -1617,7 +1669,7 @@ export function Workbench({
       }
       setMergeRemoteRequest(null)
       const ok = await requestMerge(pending.source, target, 'never')
-      if (ok && pending.remote.remote) offerPush(localName, pending.remote.remote)
+      if (ok === 'complete') offerPush(localName, pending.remote)
     } catch (cause) {
       setActionError(errorMessage(cause))
       setMergeRemoteRequest(null)
@@ -1641,6 +1693,8 @@ export function Workbench({
         <div className={styles.content}>
           <ProfilesPanel
             repoId={repoId}
+            repositories={settingsRepositories}
+            onSelectRepository={onSelectSettingsRepository}
             connected={gitlabConnected}
             theme={theme}
             onThemeChange={onThemeChange}
@@ -1653,8 +1707,8 @@ export function Workbench({
             splashError={splashError}
             onSplashChange={onSplashChange}
             onMutated={onMutated}
-            onOpenGitlab={() => onNavigate('gitlab')}
-            onOpenGithub={() => onNavigate('github')}
+            onOpenGitlab={() => onOpenForgeConnection('gitlab')}
+            onOpenGithub={() => onOpenForgeConnection('github')}
             onOpenConflicts={() => onNavigate('conflicts')}
             shortcuts={shortcuts}
             shortcutConflict={shortcutConflict}
@@ -1674,10 +1728,14 @@ export function Workbench({
     }
 
     if (toolView === 'gitlab' || toolView === 'github' || toolView === 'azure' || toolView === 'integrations') {
+      const provider = toolView === 'integrations' ? 'gitlab' : toolView
       return (
         <div className={styles.content}>
           <IntegrationsPanel
-            provider={toolView === 'github' ? 'github' : toolView === 'azure' ? 'azure' : 'gitlab'}
+            provider={provider}
+            section={integrationSection}
+            onSection={onIntegrationSection}
+            scope={{ repositories: settingsRepositories, onSelectRepository: (id) => onSelectIntegrationRepository(id, provider) }}
             repoId={repoId}
             generation={generation}
             onLinked={onMutated}
@@ -1842,18 +1900,7 @@ export function Workbench({
             repoId={repoId}
             generation={generation}
             connected={toolView === 'prs' ? githubConnected : gitlabConnected}
-            onCheckout={(branch: string) =>
-              void confirmCheckout(repoId, {
-                title: t('workbench.operationPreview.title.checkout', { target: branch }),
-                confirmLabel: t('workbench.operationPreview.action.checkout'),
-                operation: { kind: 'checkout', name: branch },
-              }).then((confirmed) => {
-                if (!confirmed) return
-                void runAction(t('workbench.notice.checkout', { branch }), () =>
-                  branchCheckout({ repoId, name: branch }),
-                )
-              })
-            }
+            onRepositoryChanged={onMutated}
           />
         </div>
       )
@@ -1965,7 +2012,8 @@ export function Workbench({
   ) : null
 
   const tool = renderTool()
-  const toolLabel = navigationItems.find((item) => item.id === view)?.labelKey
+  const forgeView = ['gitlab', 'github', 'azure', 'integrations'].includes(view)
+  const toolLabel = forgeView ? 'nav.integrations' : navigationItems.find((item) => item.id === view)?.labelKey
   // Application pages are not about this repository: its references and
   // actions stay out of the way while they are open.
   const appPage = APP_PAGES.includes(view)
@@ -2195,7 +2243,15 @@ export function Workbench({
             </option>
           ))}
         </select>
-    <ActionMenu label={t('workbench.graph.optionsLabel')}>
+    <ActionMenu label={t('workbench.graph.optionsLabel')} menuClassName={styles.graphViewMenu}>
+        <label className={styles.viewOption}>
+          <input
+            type="checkbox"
+            checked={layout.graphAuthorVisible}
+            onChange={(event) => onLayoutChange({ graphAuthorVisible: event.target.checked })}
+          />
+          <span>{t('workbench.graph.showAuthor')}</span>
+        </label>
         <label className={styles.viewOption}>
           <input
             type="checkbox"
@@ -2207,21 +2263,30 @@ export function Workbench({
               }
             }}
           />
-          {t('workbench.graph.multiSelect')}
+          <span>
+            {t('workbench.graph.multiSelect')}
+            <small>{t('workbench.graph.multiSelectHint')}</small>
+          </span>
         </label>
-        <label className={styles.viewOption} title={userEmail ? t('workbench.graph.highlightMineTitle', { email: userEmail }) : undefined}>
+        <label className={styles.viewOption}>
           <input
             type="checkbox"
-            checked={highlightMine}
+            checked={highlightMine && Boolean(userEmail)}
+            disabled={!userEmail}
             onChange={(event) => toggleHighlightMine(event.target.checked)}
           />
-          {t('workbench.graph.highlightMine')}
+          <span>
+            {t('workbench.graph.highlightMine')}
+            <small>{userEmail
+              ? t(graphHasMyCommits ? 'workbench.graph.highlightMineTitle' : 'workbench.graph.highlightNoMatch', { email: userEmail })
+              : t(!graphUser ? 'common.loading' : graphUser.failed ? 'workbench.graph.identityUnavailable' : 'workbench.graph.identityMissing')}</small>
+          </span>
         </label>
-        {layout.graph ? (
-          <button type="button" onClick={() => onLayoutChange({ graph: null })}>
-            {t('workbench.graph.resetColumns')}
-          </button>
-        ) : null}
+        <button type="button" className={styles.resetGraphColumns}
+          disabled={!layout.graph && layout.graphAuthorVisible}
+          onClick={() => onLayoutChange({ graph: null, graphAuthorVisible: true })}>
+          {t('workbench.graph.resetColumns')}
+        </button>
     </ActionMenu>
   </div>
   const toolTitle = historyTool === 'rebase'
@@ -2450,6 +2515,13 @@ export function Workbench({
       () => historyReset({ repoId, revision: sha, mode }),
       )
     })
+  }
+
+  const reviewHardReset = (revision: string) => {
+    if (!repoId || !currentBranch) return
+    closeMenu()
+    setRefMenu(null)
+    setHardResetTarget({ repoId, branch: currentBranch, revision })
   }
 
   const togglePin = (entry: RefEntry) => {
@@ -2779,12 +2851,13 @@ export function Workbench({
             worktreeRow={worktreeRow}
             headerTools={graphControls}
             columnWidths={layout.graph}
+            authorVisible={layout.graphAuthorVisible}
             onColumnWidthsChange={(graph) => onLayoutChange({ graph })}
             commits={graph.commits}
             rows={graph.rows}
             selected={selected}
             reveal={reveal}
-            highlightAuthor={highlightMine ? userEmail : null}
+            highlightAuthor={highlightMine && graphHasMyCommits ? userEmail : null}
             findHits={findOpen && findQuery.trim() ? findHitSet : undefined}
             mrBadges={badges}
             refEntries={visibleRefs}
@@ -2864,7 +2937,7 @@ export function Workbench({
           </div>
           {centerActive ? <div className={styles.centralEditor} data-central-editor={view}>
             <div className={styles.previewHeading}>
-              <span>{centerTool && toolLabel ? <><ViewIcon view={view} size={14} /> {t(toolLabel)}</> : historyTool ? toolTitle : t('workbench.preview.ariaLabel')}</span>
+              <span>{centerTool && toolLabel ? <><ViewIcon view={forgeView ? 'integrations' : view} size={14} /> {t(toolLabel)}</> : historyTool ? toolTitle : t('workbench.preview.ariaLabel')}</span>
               <code>{previewDiff?.path}</code>
               <button type="button" aria-label={t(previewDiff ? 'workbench.preview.closeAriaLabel' : 'workbench.workspace.closeTool')}
                 data-central-close data-frame="icon" data-kind="close" onClick={() => {
@@ -2894,7 +2967,7 @@ export function Workbench({
             </div>
           </div> : null}
         </div>
-        {!['gitlab', 'github', 'integrations', 'workspaces', 'profiles', 'recovery'].includes(view) && (comparison || selected || showWorktree) ? (
+        {!appPage && (comparison || selected || showWorktree) ? (
           <div className={styles.inspectorDock}>
             <Resizer
               className={styles.inspectorResizer}
@@ -3094,6 +3167,8 @@ export function Workbench({
                       t('workbench.menu.resetMixed'),
                       () => resetCurrentTo(contextMenu.commit.sha, 'mixed'),
                     )}
+                    {action('reset-hard', 'recovery', t('workbench.hardReset.menu'),
+                      () => reviewHardReset(contextMenu.commit.sha))}
                     <p className={styles.contextHint}>
                       {t('workbench.menu.resetHint', { branch: currentBranch })}
                     </p>
@@ -3191,6 +3266,17 @@ export function Workbench({
           onClose={() => setDropMenu(null)}
         >
           <div className={styles.contextActions}>
+            {dropMenu.source.kind === 'branch' && dropMenu.target.kind === 'remoteBranch' && !dropMenu.target.symref && (
+              <button type="button" className={styles.contextAction} role="menuitem"
+                onClick={() => {
+                  const { source, target } = dropMenu
+                  const remote = target.remote ?? target.name.split('/')[0]
+                  const branch = remoteTrackingBranchName(target)
+                  if (remote && branch) pushBranchTo(source, remote, true, branch)
+                }}>
+                <ViewIcon view="sync" /><span>{t('workbench.refMenu.pushTo', { target: dropMenu.target.name })}</span>
+              </button>
+            )}
             {dropMenu.fastForward && dropMenu.target.kind === 'branch' ? (
               <button
                 type="button"
@@ -3438,7 +3524,7 @@ export function Workbench({
                     ? destinations
                     : [{
                         remote: fallback.remote,
-                        branch: entry.name,
+                        branch: fallback.branch,
                         target: fallback.target,
                         tracking: false,
                       }]
@@ -3456,6 +3542,7 @@ export function Workbench({
                       entry,
                       destination.remote,
                       Boolean(destination.existing) || destination.tracking,
+                      destination.branch,
                     )
                   if (items.length === 1) {
                     return action('push', 'sync', labelFor(items[0]!), () => run(items[0]!))
@@ -3481,24 +3568,26 @@ export function Workbench({
                     ? t('workbench.refMenu.upstream', { upstream: refMenu.entry.upstream })
                     : t('workbench.refMenu.setUpstream'),
                   (() => {
-                    const remotes = upstreamChoices(refs?.entries ?? [], refMenu.entry.name)
-                    if (remotes.length === 0) {
-                      return action(
-                        'upstream-empty',
-                        'remotes',
-                        t('workbench.refMenu.noRemoteBranches'),
-                        () => undefined,
-                        { disabled: true },
-                      )
-                    }
-                    return remotes.map((remoteBranch) =>
-                      action(
-                        `upstream-${remoteBranch.fullName}`,
-                        'remotes',
-                        `${remoteBranch.name}${isCurrentUpstream(refMenu.entry.upstream, remoteBranch) ? t('workbench.refMenu.currentSuffix') : ''}`,
-                        () => applyUpstream(refMenu.entry, remoteBranch.name),
-                      ),
-                    )
+                    const remotes = upstreamChoices(refs?.entries ?? [], refMenu.entry.name, refMenu.entry.upstream)
+                    return <>
+                      {remotes.length === 0 && action(
+                        'upstream-empty', 'remotes', t('workbench.refMenu.noRemoteBranches'),
+                        () => undefined, { disabled: true },
+                      )}
+                      {remotes.map((remoteBranch) =>
+                        action(
+                          `upstream-${remoteBranch.fullName}`,
+                          'remotes',
+                          `${remoteBranch.name}${isCurrentUpstream(refMenu.entry.upstream, remoteBranch) ? t('workbench.refMenu.currentSuffix') : ''}`,
+                          () => applyUpstream(refMenu.entry, remoteBranch.fullName),
+                          { disabled: isCurrentUpstream(refMenu.entry.upstream, remoteBranch) },
+                        ),
+                      )}
+                      {refMenu.entry.upstream && action(
+                        'upstream-unset', 'remotes', t('workbench.refMenu.unsetUpstream'),
+                        () => applyUpstream(refMenu.entry),
+                      )}
+                    </>
                   })(),
                 )}
               </>
@@ -3515,37 +3604,17 @@ export function Workbench({
                   setRefMenu(null)
                   void squashIntoCurrent(entry)
                 }, { disabled: rebaseBlocked })}
-                {action(
+                {refMenu.fastForward && action(
                   'fast-forward',
                   'sync',
-                  t('workbench.drop.advance', { target: refMenu.entry.name, source: currentBranchEntry.name }),
-                  () => {
-                    const entry = refMenu.entry
-                    setRefMenu(null)
-                    void requestMerge(currentBranchEntry, entry, 'only')
-                  },
-                  {
-                    title: t('workbench.drop.advanceTitle', {
-                      target: refMenu.entry.name,
-                      source: currentBranchEntry.name,
-                    }),
-                  },
+                  t('workbench.drop.advance', { target: currentBranchEntry.name, source: refMenu.entry.name }),
+                  () => void requestMerge(refMenu.entry, currentBranchEntry, 'only'),
                 )}
                 {action(
                   'merge',
                   'mrs',
-                  t('workbench.drop.merge', { source: currentBranchEntry.name, target: refMenu.entry.name }),
-                  () => {
-                    const entry = refMenu.entry
-                    setRefMenu(null)
-                    void requestMerge(currentBranchEntry, entry, 'never')
-                  },
-                  {
-                    title: t('workbench.drop.mergeTitle', {
-                      source: currentBranchEntry.name,
-                      target: refMenu.entry.name,
-                    }),
-                  },
+                  t('workbench.drop.merge', { source: refMenu.entry.name, target: currentBranchEntry.name }),
+                  () => void requestMerge(refMenu.entry, currentBranchEntry, 'never'),
                 )}
                 {action(
                   'rebase',
@@ -3569,6 +3638,12 @@ export function Workbench({
                   setRefMenu(null)
                   void squashIntoCurrent(entry)
                 }, { disabled: rebaseBlocked })}
+                {refMenu.fastForward && action(
+                  'fast-forward-from-remote',
+                  'sync',
+                  t('workbench.drop.advance', { target: currentBranchEntry.name, source: refMenu.entry.name }),
+                  () => void requestMerge(refMenu.entry, currentBranchEntry, 'only'),
+                )}
                 {action(
                   'merge-from-remote',
                   'mrs',
@@ -3661,6 +3736,8 @@ export function Workbench({
                       t('workbench.menu.resetMixed'),
                       () => resetCurrentTo(refMenu.entry.targetOid, 'mixed'),
                     )}
+                    {action('ref-reset-hard', 'recovery', t('workbench.hardReset.menu'),
+                      () => reviewHardReset(refMenu.entry.targetOid))}
                   </>,
                 )
               : null}
@@ -3889,6 +3966,24 @@ export function Workbench({
         onCancel={() => setPublishTarget(null)}
         onConfirm={confirmPublish}
       />
+      {hardResetTarget && hardResetTarget.repoId === repoId && hardResetTarget.branch === currentBranch && (
+        <HardResetBar
+          key={`${hardResetTarget.repoId}:${hardResetTarget.revision}`}
+          {...hardResetTarget}
+          onCancel={() => setHardResetTarget(null)}
+          onConfirm={(preview) => {
+            setHardResetTarget(null)
+            void runAction(
+              t('workbench.notice.branchReset', {
+                branch: preview.branch,
+                mode: t('workbench.hardReset.mode'),
+                sha: preview.target.slice(0, 10),
+              }),
+              () => historyHardReset(hardResetTarget.repoId, hardResetTarget.revision, preview.token),
+            )
+          }}
+        />
+      )}
       <RemoteCheckoutBar
         request={remoteCheckout}
         busy={checkoutBusy}

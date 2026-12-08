@@ -21,6 +21,7 @@ mod environment;
 mod error;
 mod exec;
 pub mod graph;
+pub mod hard_reset;
 pub mod history;
 pub mod hooks;
 mod https_auth;

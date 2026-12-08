@@ -231,6 +231,7 @@ fn push_preview_reports_a_missing_upstream() {
         &PreviewOperation::Push {
             remote: "origin".to_owned(),
             branch: current_branch(&fixture),
+            source: None,
         },
         merge_tree(&fixture),
     )
@@ -238,6 +239,36 @@ fn push_preview_reports_a_missing_upstream() {
 
     assert!(preview.upstream_missing);
     assert_eq!(preview.commits, 0);
+}
+
+#[test]
+fn push_preview_compares_the_named_non_current_source_to_the_exact_remote_branch() {
+    let fixture = Fixture::new();
+    fixture.commit("base.txt", "base\n", "base");
+    let main = current_branch(&fixture);
+    let base = fixture.rev_parse(&["HEAD"]);
+    fixture.run(
+        GitSubcommand::UpdateRef,
+        &["refs/remotes/backup/release", &base],
+        &[],
+    );
+    fixture.switch_new("feature");
+    fixture.commit("feature.txt", "feature\n", "only feature");
+    fixture.switch(&main);
+    let preview = preview::operation(
+        fixture.runner(),
+        &fixture.discover(),
+        &PreviewOperation::Push {
+            remote: "backup".into(),
+            branch: "release".into(),
+            source: Some("feature".into()),
+        },
+        merge_tree(&fixture),
+    )
+    .unwrap();
+    assert_eq!(preview.commits, 1);
+    assert_eq!(preview.behind, 0);
+    assert_eq!(preview.files, 1);
 }
 
 #[test]

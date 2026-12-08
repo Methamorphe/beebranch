@@ -561,6 +561,15 @@ export type RemoteFetchOutcome = {
   error?: { code: string; message: string; params?: Record<string, string> }
 }
 
+export type HardResetPreview = {
+  branch: string
+  target: string
+  staged: string[]
+  unstaged: string[]
+  collisions: string[]
+  token: string
+}
+
 export type HistoryOutcome = {
   state: RepoState
   output: string
@@ -1100,7 +1109,7 @@ export type OperationPreview = {
 
 export type PreviewOperation =
   | { kind: 'pull'; remote: string; branch: string }
-  | { kind: 'push'; remote: string; branch: string }
+  | { kind: 'push'; remote: string; branch: string; source?: string }
   | { kind: 'merge'; source: string; target: string }
   | { kind: 'rebase'; upstream: string }
   | { kind: 'cherryPick'; shas: string[] }

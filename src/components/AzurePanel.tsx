@@ -1,89 +1,47 @@
 import { listen } from '@tauri-apps/api/event'
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   azureConfigure,
   azureConnectFromGit,
   azureDisconnect,
-  azureProjectsPage,
-  azureRepoLink,
-  azureRepoLinkGet,
-  azureRepoLinkManual,
   azureStatus,
-  branchCheckout,
   openExternalUrl,
 } from '../ipc/commands'
 import { presentError, type PresentedError } from '../ipc/client'
 import { ErrorNotice } from './ui/ErrorNotice'
-import { formatDate, useI18n } from '../i18n'
+import { useI18n } from '../i18n'
 import { azureForge, tokenCreateUrl, type ForgeNotice } from '../lib/forge'
-import { groupProjects } from '../lib/forgeProjects'
-import type { GitlabProject, GitlabSession } from '../types/git'
+import { useForgeProjects } from '../hooks/useForgeProjects'
+import { ChevronRight } from 'lucide-react'
+import { AppIcon } from './IconSvg'
+import { ConfirmBar } from './ConfirmBar'
+import { ForgeDisconnected, ForgeProjects, type ForgePanelProps } from './ForgeProjects'
+import type { GitlabSession } from '../types/git'
 import { ReviewRequestsPanel } from './ReviewRequestsPanel'
-import { ForgeHubHeader, type ForgeHubTab } from './ForgeHubHeader'
-import { useCheckoutConfirm } from './OperationConfirm'
+import { ForgeHubHeader } from './ForgeHubHeader'
 import styles from './GitlabPanel.module.css'
 
-type Props = {
-  repoId?: string | null
-  generation?: number
-  onLinked?: () => void
-  hubTab?: ForgeHubTab
-  onHubTab?: (tab: ForgeHubTab) => void
-  grouped?: boolean
-  onGrouped?: (grouped: boolean) => void
-  collapsedGroups?: ReadonlySet<string>
-  onToggleGroup?: (key: string) => void
-}
 
 export function AzurePanel({
-  repoId = null,
-  generation = 0,
-  onLinked,
-  hubTab: hubTabProp,
-  onHubTab,
-  grouped = false,
-  onGrouped,
-  collapsedGroups,
-  onToggleGroup,
-}: Props) {
+  repoId, generation, scope, onLinked, hubTab: activeTab, onHubTab: setHubTab,
+  onSessionChange, grouped, onGrouped, collapsedGroups, onToggleGroup,
+}: ForgePanelProps) {
   const { t } = useI18n()
-  const confirmCheckout = useCheckoutConfirm()
   const [session, setSession] = useState<GitlabSession | null>(null)
-  const [projects, setProjects] = useState<GitlabProject[]>([])
-  const [nextPage, setNextPage] = useState<number | undefined>()
+  const catalogue = useForgeProjects('azure', repoId, session)
   const [baseUrl, setBaseUrl] = useState('')
   const [token, setToken] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [caPem, setCaPem] = useState('')
-  const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<PresentedError | null>(null)
   const errorRef = useRef<HTMLDivElement>(null)
   const [notice, setNotice] = useState<ForgeNotice>(null)
   const [editing, setEditing] = useState(false)
-  const [linkedId, setLinkedId] = useState<number | null>(null)
-  const [ownHubTab, setOwnHubTab] = useState<ForgeHubTab>('projects')
-  const hubTab = hubTabProp ?? ownHubTab
-  const setHubTab = (tab: ForgeHubTab) => {
-    onHubTab?.(tab)
-    setOwnHubTab(tab)
-  }
-  const activeTab = hubTab
-
-  const loadProjects = useCallback(async (page = 1, searchValue = '', append = false) => {
-    try {
-      const result = await azureProjectsPage({
-        page,
-        search: searchValue.trim() || undefined,
-        perPage: 50,
-      })
-      setProjects((current) => (append ? [...current, ...result.items] : result.items))
-      setNextPage(result.nextPage)
-      setNotice(result.fromCache ? { key: 'forge.connect.notice.cached' } : null)
-    } catch (cause) {
-      setError(presentError(cause))
-    }
-  }, [])
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+  useEffect(() => {
+    if (session) onSessionChange(session.connected)
+  }, [session, onSessionChange])
 
   useEffect(() => {
     let disposed = false
@@ -91,6 +49,7 @@ export function AzurePanel({
     void listen('azure://auth-expired', () => {
       void azureStatus()
         .then((value) => {
+          if (disposed) return
           setSession(value)
           setEditing(!value.connected)
         })
@@ -106,31 +65,6 @@ export function AzurePanel({
   }, [])
 
   useEffect(() => {
-    if (!repoId) {
-      setLinkedId(null)
-      return
-    }
-    let cancelled = false
-    void (async () => {
-      try {
-        const existing = await azureRepoLinkGet(repoId)
-        if (cancelled) return
-        if (existing) {
-          setLinkedId(existing.projectId)
-          return
-        }
-        const discovered = await azureRepoLink(repoId)
-        if (!cancelled) setLinkedId(discovered.projectId)
-      } catch {
-        if (!cancelled) setLinkedId(null)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [repoId])
-
-  useEffect(() => {
     let cancelled = false
     void azureStatus()
       .then((value) => {
@@ -142,7 +76,6 @@ export function AzurePanel({
         }
         if (value.connected) {
           setEditing(false)
-          void loadProjects()
         }
       })
       .catch((cause: unknown) => {
@@ -151,7 +84,7 @@ export function AzurePanel({
     return () => {
       cancelled = true
     }
-  }, [loadProjects])
+  }, [])
 
   useEffect(() => {
     if (error) {
@@ -177,7 +110,6 @@ export function AzurePanel({
       setToken('')
       setEditing(false)
       setNotice({ key: 'forge.connect.notice.validated' })
-      await loadProjects()
     } catch (cause) {
       setError(presentError(cause))
     } finally {
@@ -202,7 +134,6 @@ export function AzurePanel({
         key: 'forge.connect.notice.fromGit',
         params: { source: connected.credentialSource ?? '' },
       })
-      await loadProjects()
     } catch (cause) {
       setError(presentError(cause))
     } finally {
@@ -216,7 +147,6 @@ export function AzurePanel({
     try {
       await azureDisconnect()
       setSession({ connected: false })
-      setProjects([])
       setToken('')
       setEditing(true)
       setNotice({ key: 'forge.connect.notice.disconnected' })
@@ -234,7 +164,7 @@ export function AzurePanel({
         provider="azure"
         session={session}
         active={activeTab}
-        count={projects.length}
+        count={catalogue.projects.length} scope={scope} repoId={repoId} link={catalogue.link} linkingReady={catalogue.linkingReady}
         onSelect={setHubTab}
       />
       <div className={styles.top} hidden={activeTab === 'reviews'}>
@@ -246,9 +176,10 @@ export function AzurePanel({
           hidden={activeTab !== 'connection'}
         >
           <header className={styles.header}>
-            <div>
-              <p className={styles.lead}>{t('forge.connect.azure.description')}</p>
-            </div>
+            <details className={styles.connectionGuide}>
+              <summary><AppIcon icon={ChevronRight} size={15} />{t('forge.hub.connectionGuide')}</summary>
+              <p>{t('forge.connect.azure.description')}</p>
+            </details>
           </header>
           {error ? (
             <div className={styles.forgeError} ref={errorRef}>
@@ -268,7 +199,7 @@ export function AzurePanel({
                 <button type="button" onClick={() => setEditing(true)} disabled={busy}>
                   {t('forge.connect.changeInstance')}
                 </button>
-                <button type="button" onClick={() => void disconnect()} disabled={busy}>
+                <button type="button" onClick={() => setConfirmDisconnect(true)} disabled={busy}>
                   {t('forge.connect.disconnect')}
                 </button>
               </span>
@@ -354,141 +285,36 @@ export function AzurePanel({
         </section>
 
         {session?.connected ? (
-          <section
-            className={styles.projects}
-            role="tabpanel"
-            id="azure-panel-projects"
-            aria-labelledby="azure-tab-projects"
-            hidden={activeTab !== 'projects'}
-          >
-            <header className={styles.projectsHeader}>
-              <div className={styles.projectsIntro}>
-                <h3>{t('forge.projects.azure.title')}</h3>
-                <label className={styles.groupToggle}>
-                  <input
-                    type="checkbox"
-                    checked={grouped}
-                    onChange={(event) => onGrouped?.(event.target.checked)}
-                  />
-                  {t('forge.projects.groupByAzure')}
-                </label>
-              </div>
-              <form
-                className={styles.search}
-                onSubmit={(event) => {
-                  event.preventDefault()
-                  setError(null)
-                  void loadProjects(1, search)
-                }}
-              >
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder={t('forge.projects.searchPlaceholderAzure')}
-                  aria-label={t('forge.projects.searchAriaAzure')}
-                />
-                <button type="submit">{t('forge.projects.searchSubmit')}</button>
-              </form>
-            </header>
-            <div className={styles.list}>
-              {projects.length === 0 ? <p className={styles.empty}>{t('forge.projects.emptyAzure')}</p> : null}
-              {(grouped ? groupProjects(projects) : [{ key: '', items: projects }]).map((group) => (
-                <div key={group.key || 'all'}>
-                  {grouped ? (
-                    <button
-                      type="button"
-                      className={styles.groupHeading}
-                      aria-expanded={!collapsedGroups?.has(group.key)}
-                      aria-label={t('forge.projects.groupAria', {
-                        name: group.key || t('forge.projects.ungroupedAzure'),
-                        count: group.items.length,
-                      })}
-                      onClick={() => onToggleGroup?.(group.key)}
-                    >
-                      <span className={styles.chevron} aria-hidden="true">›</span>
-                      <span>{group.key || t('forge.projects.ungroupedAzure')}</span>
-                      <span className={styles.groupCount}>{group.items.length}</span>
-                    </button>
-                  ) : null}
-                  {grouped && collapsedGroups?.has(group.key)
-                    ? null
-                    : group.items.map((project) => (
-                        <article key={project.id} className={styles.project}>
-                          <div>
-                            <strong>{project.name}</strong>
-                            <code>{project.pathWithNamespace}</code>
-                          </div>
-                          <div className={styles.projectMeta}>
-                            <span>{project.defaultBranch ?? t('forge.projects.defaultBranchUnknown')}</span>
-                            {project.lastActivityAt ? <span>{formatDate(new Date(project.lastActivityAt))}</span> : null}
-                            <span className={styles.url}>{project.webUrl}</span>
-                          </div>
-                          {repoId ? (
-                            <button
-                              type="button"
-                              className={styles.more}
-                              disabled={linkedId === project.id}
-                              title={t('forge.projects.linkTitle')}
-                              onClick={() => {
-                                setError(null)
-                                void azureRepoLinkManual(repoId, project.id)
-                                  .then((link) => {
-                                    setNotice({
-                                      key: 'forge.projects.linked',
-                                      params: { path: link.pathWithNamespace, id: link.projectId },
-                                    })
-                                    onLinked?.()
-                                    setLinkedId(project.id)
-                                  })
-                                  .catch((cause: unknown) => setError(presentError(cause)))
-                              }}
-                            >
-                              {linkedId === project.id
-                                ? t('forge.projects.linkCurrent')
-                                : t('forge.projects.link')}
-                            </button>
-                          ) : null}
-                        </article>
-                      ))}
-                </div>
-              ))}
-            </div>
-            {nextPage ? (
-              <button type="button" className={styles.more} onClick={() => void loadProjects(nextPage, search, true)}>
-                {t('forge.projects.nextPage', { page: nextPage })}
-              </button>
-            ) : null}
-          </section>
-        ) : activeTab === 'projects' ? (
-          <section className={styles.projects} role="tabpanel" id="azure-panel-projects" aria-labelledby="azure-tab-projects">
-            <p className={styles.empty}>{t('forge.hub.connectHint')}</p>
-          </section>
-        ) : null}
+          <ForgeProjects provider="azure" catalogue={catalogue} repoId={repoId} scope={scope}
+            active={activeTab === 'projects'} grouped={grouped} onGrouped={onGrouped}
+            collapsedGroups={collapsedGroups} onToggleGroup={onToggleGroup} onLinked={onLinked} />
+        ) : activeTab === 'projects' && (
+          <ForgeDisconnected provider="azure" section="projects" loading={session === null} error={error}
+            onConnect={() => setHubTab('connection')} />
+        )}
       </div>
       {session?.connected ? (
         <div className={styles.reviews} role="tabpanel" id="azure-panel-reviews" aria-labelledby="azure-tab-reviews" hidden={activeTab !== 'reviews'}>
           <ReviewRequestsPanel
+            key={catalogue.link?.projectId ?? 'no-link'}
+            repositoryLink={catalogue.link}
+            onAssociated={catalogue.rememberLink}
             api={azureForge}
             repoId={repoId}
             generation={generation}
             connected={session.connected}
-            onCheckout={(branch) => {
-              if (!repoId) return
-              void confirmCheckout(repoId, {
-                title: t('workbench.operationPreview.title.checkout', { target: branch }),
-                confirmLabel: t('workbench.operationPreview.action.checkout'),
-                operation: { kind: 'checkout', name: branch },
-              }).then((confirmed) => {
-                if (confirmed) void branchCheckout({ repoId, name: branch })
-              })
-            }}
+            onRepositoryChanged={onLinked}
           />
         </div>
-      ) : activeTab === 'reviews' ? (
-        <div className={styles.reviews} role="tabpanel" id="azure-panel-reviews" aria-labelledby="azure-tab-reviews">
-          <p className={styles.empty}>{t('forge.hub.connectHint')}</p>
-        </div>
-      ) : null}
+      ) : activeTab === 'reviews' && (
+        <ForgeDisconnected provider="azure" section="reviews" loading={session === null} error={error}
+          onConnect={() => setHubTab('connection')} />
+      )}
+      <ConfirmBar open={confirmDisconnect && activeTab === 'connection'} title={t('forge.hub.disconnectTitle')}
+        consequence={t('forge.hub.disconnectEffect')} confirmLabel={t('forge.connect.disconnect')} busy={busy}
+        onCancel={() => setConfirmDisconnect(false)} onConfirm={() => {
+          void disconnect().finally(() => setConfirmDisconnect(false))
+        }} />
     </div>
   )
 }

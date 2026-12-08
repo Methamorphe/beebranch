@@ -6,7 +6,7 @@ import { Button } from './ui/Button'
 type Props = {
   open: boolean
   title: string
-  consequence: string
+  consequence: ReactNode
   irreversible?: boolean
   /**
    * Ask a second time, in the same bar, before running the action. Defaults

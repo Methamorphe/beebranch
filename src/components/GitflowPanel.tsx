@@ -34,7 +34,7 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
       setBranches(local)
       const currentBranch = refs.data.entries.find(({ isHead }) => isHead)?.name ?? ''
       if (/^(feature|release|hotfix)\//.test(currentBranch)) setSource(currentBranch)
-    }).catch(() => undefined)
+    }).catch((cause) => { if (current) setError(errorMessage(cause)) })
     return () => { current = false }
   }, [repoId])
 
@@ -79,7 +79,9 @@ export function GitflowPanel({ repoId, onMutated, onOpenConflicts }: {
     }
   }
 
-  if (!view) return null
+  if (!view) return error
+    ? <p className={p2.errorText} role="alert">{error}</p>
+    : <p className={p2.notice} role="status">{t('common.loading')}</p>
   const settings = draft ?? view.settings
   const production = [view.settings.production, 'main', 'master'].find((name) => branches.includes(name)) ?? ''
   const integration = [view.settings.integration, 'develop', 'dev']

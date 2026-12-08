@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { RepositoryCommitSettings } from './RepositoryCommitSettings'
 import { GitflowPanel } from './GitflowPanel'
 import { GitExecutableSettings, SparseCheckoutSettings } from './GitEnvironmentSettings'
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
-import { GitBranch, Keyboard, Palette, Settings2, Users, type LucideIcon } from 'lucide-react'
+import { Fingerprint, FolderGit2, FolderTree, GitBranch, GitPullRequest, Keyboard, Monitor, Palette, Settings2, Users, type LucideIcon } from 'lucide-react'
 import { CHECKOUT_STASH_PREFERENCE, isCheckoutStashMode, type CheckoutStashMode } from '../lib/checkoutStash'
 import { PIPELINE_NOTIFY_PREFERENCE, setPipelineNotifyEnabled } from '../lib/pipelineNotify'
 import { announceNotificationsEnabled, ensureNotificationPermission } from '../lib/usePipelineNotifications'
 import { LOCALES, LOCALE_NAMES, useI18n, type MessageKey } from '../i18n'
 import { AppIcon } from './IconSvg'
 import {
-  commitIdentity,
   githubStatus,
   gitlabStatus,
   profileApplyIdentity,
@@ -53,7 +53,7 @@ import {
   type MediaSettings,
 } from '../lib/mediaSettings'
 import type {
-  GitIdentity,
+  RepoView,
   GitlabSession,
   Profile,
   ProfilesView,
@@ -75,6 +75,8 @@ import styles from './ProfilesPanel.module.css'
 
 type Props = {
   repoId: string | null
+  repositories: RepoView[]
+  onSelectRepository: (repoId: string, tab: SettingsTab) => void
   connected: boolean
   theme: 'dark' | 'light' | 'system'
   onThemeChange: (theme: 'dark' | 'light' | 'system') => void
@@ -98,9 +100,17 @@ type Props = {
   settingsRequest?: { tab: SettingsTab; serial: number } | null
 }
 
-export type SettingsTab = 'appearance' | 'general' | 'git' | 'profiles' | 'shortcuts'
+export type SettingsTab = 'identity' | 'gitflow' | 'sparse' | 'appearance' | 'general' | 'git' | 'profiles' | 'shortcuts'
 
-const SETTINGS_TABS: { id: SettingsTab; labelKey: MessageKey; icon: LucideIcon }[] = [
+type SettingsCategory = { id: SettingsTab; labelKey: MessageKey; icon: LucideIcon }
+
+const REPO_TABS: SettingsCategory[] = [
+  { id: 'identity', labelKey: 'settings.tab.identity', icon: Fingerprint },
+  { id: 'gitflow', labelKey: 'settings.tab.gitflow', icon: GitPullRequest },
+  { id: 'sparse', labelKey: 'settings.tab.sparse', icon: FolderTree },
+]
+
+const APP_TABS: SettingsCategory[] = [
   { id: 'appearance', labelKey: 'settings.tab.appearance', icon: Palette },
   { id: 'general', labelKey: 'settings.tab.general', icon: Settings2 },
   { id: 'git', labelKey: 'settings.tab.git', icon: GitBranch },
@@ -108,6 +118,7 @@ const SETTINGS_TABS: { id: SettingsTab; labelKey: MessageKey; icon: LucideIcon }
   { id: 'shortcuts', labelKey: 'settings.tab.shortcuts', icon: Keyboard },
 ]
 
+const SETTINGS_TABS = [...REPO_TABS, ...APP_TABS]
 const SETTINGS_TAB_KEY = 'ui.settingsTab'
 
 function isSettingsTab(value: string | null | undefined): value is SettingsTab {
@@ -250,6 +261,8 @@ function ImageSetting({
 
 export function ProfilesPanel({
   repoId,
+  repositories,
+  onSelectRepository,
   connected,
   theme,
   onThemeChange,
@@ -276,7 +289,6 @@ export function ProfilesPanel({
   const [view, setView] = useState<ProfilesView | null>(null)
   const [session, setSession] = useState<GitlabSession | null>(null)
   const [githubSession, setGithubSession] = useState<GitlabSession | null>(null)
-  const [identity, setIdentity] = useState<GitIdentity | null>(null)
   const [form, setForm] = useState(EMPTY)
   const [editing, setEditing] = useState<string | null>(null)
   const [pendingDelete, setPendingDelete] = useState<Profile | null>(null)
@@ -300,7 +312,7 @@ export function ProfilesPanel({
   const [restarting, setRestarting] = useState(false)
   const [pendingInstall, setPendingInstall] = useState(false)
   const [pendingRollback, setPendingRollback] = useState(false)
-  const [tab, setTab] = useState<SettingsTab>('appearance')
+  const [tab, setTab] = useState<SettingsTab>(settingsRequest?.tab ?? 'appearance')
 
   const selectTab = useCallback((next: SettingsTab) => {
     setTab(next)
@@ -308,9 +320,8 @@ export function ProfilesPanel({
   }, [])
 
   const onTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const horizontal = window.matchMedia('(max-width: 700px)').matches
-    const backward = horizontal ? event.key === 'ArrowLeft' : event.key === 'ArrowUp'
-    const forward = horizontal ? event.key === 'ArrowRight' : event.key === 'ArrowDown'
+    const backward = event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+    const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown'
     if (!backward && !forward && event.key !== 'Home' && event.key !== 'End') {
       return
     }
@@ -337,15 +348,10 @@ export function ProfilesPanel({
       if (gitlab.status === 'rejected' && github.status === 'rejected') {
         throw gitlab.reason
       }
-      if (repoId) {
-        setIdentity(await commitIdentity(repoId))
-      } else {
-        setIdentity(null)
-      }
     } catch (cause) {
       setError(errorMessage(cause))
     }
-  }, [repoId])
+  }, [setError])
 
   useEffect(() => {
     void load()
@@ -470,10 +476,29 @@ export function ProfilesPanel({
     apply({ ...(current ?? DEFAULT_MEDIA_OPTIONS), path: selected })
   }
 
-  const activeTab = SETTINGS_TABS.find((entry) => entry.id === tab) ?? SETTINGS_TABS[0]!
+  const activeTab = SETTINGS_TABS.find((entry) => entry.id === tab)!
+  const repositoryTab = REPO_TABS.some((entry) => entry.id === tab)
+  const activeRepository = repositories.find(({ repo }) => repo.repoId === repoId)?.repo
+  const renderTabs = (tabs: SettingsCategory[]) => tabs.map((entry) => (
+    <button
+      key={entry.id}
+      id={`settings-tab-${entry.id}`}
+      type="button"
+      role="tab"
+      className={styles.tab}
+      aria-selected={tab === entry.id}
+      aria-controls={tab === entry.id ? `settings-panel-${entry.id}` : undefined}
+      tabIndex={tab === entry.id ? 0 : -1}
+      onClick={() => selectTab(entry.id)}
+    >
+      <AppIcon icon={entry.icon} size={16} />
+      <span>{t(entry.labelKey)}</span>
+    </button>
+  ))
 
   return (
-    <div className={`${p2.page} ${styles.shell}`}>
+    <div className={styles.shell}>
+      <div className={styles.body}>
       <div
         className={styles.nav}
         role="tablist"
@@ -481,36 +506,60 @@ export function ProfilesPanel({
         aria-orientation="vertical"
         onKeyDown={onTabListKeyDown}
       >
-        {SETTINGS_TABS.map((entry) => (
-          <button
-            key={entry.id}
-            id={`settings-tab-${entry.id}`}
-            type="button"
-            role="tab"
-            className={styles.tab}
-            aria-selected={tab === entry.id}
-            aria-controls={`settings-panel-${entry.id}`}
-            tabIndex={tab === entry.id ? 0 : -1}
-            onClick={() => selectTab(entry.id)}
-          >
-            <AppIcon icon={entry.icon} size={16} />
-            <span>{t(entry.labelKey)}</span>
-          </button>
-        ))}
+        <div className={styles.group} role="group" aria-label={t('settings.scope.repository')}>
+          <div className={styles.groupTitle} aria-hidden="true"><AppIcon icon={FolderGit2} size={15} />{t('settings.scope.repository')}</div>
+          {renderTabs(REPO_TABS)}
+        </div>
+        <div className={styles.group} role="group" aria-label={t('settings.scope.application')}>
+          <div className={styles.groupTitle} aria-hidden="true"><AppIcon icon={Monitor} size={15} />{t('settings.scope.application')}</div>
+          {renderTabs(APP_TABS)}
+        </div>
       </div>
       <div
         id={`settings-panel-${tab}`}
         className={styles.panel}
         role="tabpanel"
         aria-labelledby={`settings-tab-${tab}`}
-        aria-label={t('settings.tab.panelAria', { tab: t(activeTab.labelKey) })}
       >
-      <div className={p2.settingsGrid}>
+      <div className={styles.sectionHeading}>
+        <div className={styles.scope}>
+          <AppIcon icon={repositoryTab ? FolderGit2 : Monitor} size={16} />
+          <span>{t(repositoryTab ? 'settings.scope.repository' : 'settings.scope.application')}</span>
+          {repositoryTab && repositories.length === 1 && activeRepository && (
+            <span className={styles.repositoryName} title={activeRepository.worktree}>{activeRepository.name}</span>
+          )}
+          {repositoryTab && repoId && repositories.length > 1 && (
+            <select
+              aria-label={t('settings.repository.select')}
+              value={repoId}
+              onChange={(event) => onSelectRepository(event.target.value, tab)}
+            >
+              {repositories.map(({ repo }) => (
+                <option key={repo.repoId} value={repo.repoId} title={repo.worktree}>
+                  {repositories.filter((entry) => entry.repo.name === repo.name).length > 1 ? repo.worktree : repo.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+        <h2>{t(activeTab.labelKey)}</h2>
+      </div>
+      <div className={`${p2.settingsGrid} ${styles.settingsContent}`}>
+        {repositoryTab && !repoId && <p className={styles.empty}>{t('settings.repository.empty')}</p>}
+        {tab === 'identity' && repoId && (
+          <RepositoryCommitSettings key={repoId} repoId={repoId} onOpenProfiles={() => selectTab('profiles')} />
+        )}
+        {tab === 'gitflow' && repoId && (
+          <GitflowPanel key={repoId} repoId={repoId} onMutated={onMutated} onOpenConflicts={onOpenConflicts} />
+        )}
+        {tab === 'sparse' && repoId && (
+          <SparseCheckoutSettings key={repoId} repoId={repoId} onMutated={onMutated} />
+        )}
         {tab === 'appearance' ? <>
-        <h2 className={p2.cardTitle}>{t('settings.appearance.title')}</h2>
+        <div className={styles.settingCard}>
         <div className={p2.setting}>
           <div>
-            <strong>{t('settings.appearance.title')}</strong>
+            <strong>{t('settings.appearance.theme.aria')}</strong>
             <p>{t('settings.appearance.theme.description')}</p>
           </div>
           <div className={p2.settingControls}>
@@ -525,6 +574,11 @@ export function ProfilesPanel({
               <option value="light">{t('settings.appearance.theme.light')}</option>
               <option value="system">{t('settings.appearance.theme.system')}</option>
             </select>
+          </div>
+        </div>
+        <div className={p2.setting}>
+          <div><strong>{t('settings.appearance.density.aria')}</strong></div>
+          <div className={p2.settingControls}>
             <select
               value={density}
               onChange={(event) =>
@@ -563,6 +617,8 @@ export function ProfilesPanel({
             </select>
           </div>
         </div>
+        </div>
+        <div className={styles.settingCard}>
         <ImageSetting
           label={t('settings.media.wallpaper.suffix')}
           title={t('settings.media.wallpaper.title')}
@@ -586,10 +642,10 @@ export function ProfilesPanel({
           onPick={() => void pickImage(splash, onSplashChange)}
           onChange={onSplashChange}
         />
+        </div>
         </> : null}
 
         {tab === 'general' ? <>
-        <h2 className={p2.cardTitle}>{t('settings.general.title')}</h2>
         <div className={p2.setting}>
           <div>
             <strong>{t('settings.language.title')}</strong>
@@ -704,15 +760,6 @@ export function ProfilesPanel({
             </select>
           </div>
         </div>
-        </> : null}
-
-        {tab === 'git' ? <>
-        <h2 className={p2.cardTitle}>{t('settings.tab.git')}</h2>
-        <GitExecutableSettings />
-        {repoId ? <>
-          <SparseCheckoutSettings key={repoId} repoId={repoId} onMutated={onMutated} />
-          <GitflowPanel key={repoId} repoId={repoId} onMutated={onMutated} onOpenConflicts={onOpenConflicts} />
-        </> : null}
         <div className={p2.setting}>
           <div>
             <strong>{t('settings.pipelineNotify.title')}</strong>
@@ -763,6 +810,10 @@ export function ProfilesPanel({
             </select>
           </div>
         </div>
+        </> : null}
+
+        {tab === 'git' ? <>
+        <GitExecutableSettings />
         <div className={p2.setting}>
           <div>
             <strong>{t('settings.checkoutStash.title')}</strong>
@@ -786,55 +837,6 @@ export function ProfilesPanel({
             </select>
           </div>
         </div>
-        <div className={p2.setting}>
-          <div>
-            <strong>{t('settings.identity.title')}</strong>
-            <p>{t('settings.identity.description')}</p>
-          </div>
-          <div className={p2.settingControls}>
-            <span className={p2.mono}>
-              {identity?.name ?? t('settings.identity.unset')}
-              {identity?.email ? ` <${identity.email}>` : ''}
-            </span>
-          </div>
-        </div>
-        <div className={p2.setting}>
-          <div>
-            <strong>GitLab</strong>
-            <p>
-              {connected
-                ? t('settings.gitlab.connected', {
-                    instance: session?.instance?.baseUrl ?? t('settings.gitlab.instanceFallback'),
-                    user: session?.user?.username ?? t('settings.gitlab.userFallback'),
-                  })
-                : t('settings.gitlab.none')}
-            </p>
-          </div>
-          <div className={p2.settingControls}>
-            <button type="button" className={p2.secondary} onClick={onOpenGitlab}>
-              {connected ? t('settings.gitlab.manage') : t('settings.gitlab.configure')}
-            </button>
-          </div>
-        </div>
-        <div className={p2.setting}>
-          <div>
-            <strong>GitHub</strong>
-            <p>
-              {githubSession?.connected
-                ? t('settings.github.connected', {
-                    instance: githubSession.instance?.baseUrl ?? t('settings.github.instanceFallback'),
-                    user: githubSession.user?.username ?? t('settings.github.userFallback'),
-                  })
-                : t('settings.github.none')}
-            </p>
-          </div>
-          <div className={p2.settingControls}>
-            <button type="button" className={p2.secondary} onClick={onOpenGithub}>
-              {githubSession?.connected ? t('settings.github.manage') : t('settings.github.configure')}
-            </button>
-          </div>
-        </div>
-
         <h2 className={p2.sectionTitle}>{t('settings.files.title')}</h2>
 
         <div className={p2.setting}>
@@ -948,7 +950,6 @@ export function ProfilesPanel({
         </> : null}
 
         {tab === 'shortcuts' ? <>
-        <h2 className={p2.cardTitle}>{t('settings.shortcuts.title')}</h2>
         <p className={p2.notice}>
           {t('settings.shortcuts.notice')}
         </p>
@@ -1033,6 +1034,44 @@ export function ProfilesPanel({
         </> : null}
 
         {tab === 'profiles' ? <>
+        <div className={p2.setting}>
+          <div>
+            <strong>GitLab</strong>
+            <p>
+              {connected
+                ? t('settings.gitlab.connected', {
+                    instance: session?.instance?.baseUrl ?? t('settings.gitlab.instanceFallback'),
+                    user: session?.user?.username ?? t('settings.gitlab.userFallback'),
+                  })
+                : t('settings.gitlab.none')}
+            </p>
+          </div>
+          <div className={p2.settingControls}>
+            <button type="button" className={p2.secondary} onClick={onOpenGitlab}>
+              {connected ? t('settings.gitlab.manage') : t('settings.gitlab.configure')}
+            </button>
+          </div>
+        </div>
+        <div className={p2.setting}>
+          <div>
+            <strong>GitHub</strong>
+            <p>
+              {githubSession?.connected
+                ? t('settings.github.connected', {
+                    instance: githubSession.instance?.baseUrl ?? t('settings.github.instanceFallback'),
+                    user: githubSession.user?.username ?? t('settings.github.userFallback'),
+                  })
+                : t('settings.github.none')}
+            </p>
+          </div>
+          <div className={p2.settingControls}>
+            <button type="button" className={p2.secondary} onClick={onOpenGithub}>
+              {githubSession?.connected ? t('settings.github.manage') : t('settings.github.configure')}
+            </button>
+          </div>
+        </div>
+
+
         <section className={styles.profiles} aria-labelledby="profiles-title">
           <div className={styles.sectionHeader}>
             <h2 id="profiles-title">{t('settings.profiles.title')}</h2>
@@ -1203,6 +1242,7 @@ export function ProfilesPanel({
         </> : null}
         {error ? <p className={p2.errorText} role="alert">{error}</p> : null}
         {notice ? <p className={p2.notice} role="status">{notice}</p> : null}
+      </div>
       </div>
       </div>
 

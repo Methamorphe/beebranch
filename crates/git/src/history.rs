@@ -1145,7 +1145,7 @@ fn sequence_by_commits(
     run_stateful(runner, worktree, spec)
 }
 
-fn run_stateful(
+pub(crate) fn run_stateful(
     runner: &GitRunner,
     worktree: &Path,
     spec: CommandSpec,

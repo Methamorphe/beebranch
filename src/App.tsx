@@ -1,3 +1,6 @@
+import type { ForgeHubTab } from './components/ForgeHubHeader'
+import type { ForgeProvider } from './lib/forgeProjects'
+import type { SettingsTab } from './components/ProfilesPanel'
 import { listen } from '@tauri-apps/api/event'
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
@@ -27,6 +30,7 @@ import { Workbench } from './components/Workbench'
 import { WorkspaceSwitcher } from './components/WorkspaceSwitcher'
 import { APP_PAGES, navigationGroups, viewDescriptions, type ViewId } from './data/navigation'
 import { errorMessage, presentError, type PresentedError } from './ipc/client'
+import { splitTrackingUpstream } from './lib/upstreamChoices'
 import { checkoutStashMessage } from './lib/checkoutStash'
 import { recoveryFor } from './lib/errorRecovery'
 import { usePipelineFailureNotifications } from './lib/usePipelineNotifications'
@@ -199,7 +203,8 @@ export default function App() {
   const [launcherOpen, setLauncherOpen] = useState(false)
   // Bumped on every new-tab request so the launcher re-focuses its search.
   const [launcherFocus, setLauncherFocus] = useState(0)
-  const [settingsRequest, setSettingsRequest] = useState<{ tab: 'appearance' | 'profiles'; serial: number } | null>(null)
+  const [integrationSection, setIntegrationSection] = useState<ForgeHubTab>('projects')
+  const [settingsRequest, setSettingsRequest] = useState<{ tab: SettingsTab; serial: number } | null>(null)
   const [navExpanded, setNavExpanded] = useState(() => {
     try { return localStorage.getItem('beebranch.nav.mode') === 'expanded' } catch { return false }
   })
@@ -1159,7 +1164,7 @@ export default function App() {
     }
   }
 
-  const activate = async (target: string) => {
+  const activate = async (target: string, destination?: { settingsTab: SettingsTab } | { forge: ForgeProvider }) => {
     const existing = repos.find((entry) => entry.repo.repoId === target)
     if (!existing) {
       return
@@ -1172,8 +1177,15 @@ export default function App() {
     setLauncherOpen(false)
     setDiffRequest(null)
     setHistoryRequest(null)
-    setView('graph')
-    setGraphFocus((current) => current + 1)
+    if (destination && 'settingsTab' in destination) {
+      setSettingsRequest((current) => ({ tab: destination.settingsTab, serial: (current?.serial ?? 0) + 1 }))
+      setView('profiles')
+    } else if (destination) {
+      setView(destination.forge)
+    } else {
+      setView('graph')
+      setGraphFocus((current) => current + 1)
+    }
     rememberWorkspaceRepo(activeWorkspaceId, target)
     try {
       const refreshed = await repoGetState(target)
@@ -1398,6 +1410,7 @@ export default function App() {
     if (navigationGuard.current?.() === false) return false
     setLauncherOpen(false)
     if (target === 'terminal') setTerminalDock(false)
+    if (target === 'integrations') setIntegrationSection('projects')
     if (target === 'status' || target === 'commit') {
       setView('graph')
       setWorktreeRequest((value) => value + 1)
@@ -1673,10 +1686,12 @@ export default function App() {
           if (!repoId || repo?.state.head?.kind !== 'branch' || !repo.state.head.upstream) {
             return
           }
-          const [remote, ...rest] = repo.state.head.upstream.split('/')
-          const branch = rest.join('/')
+          const upstream = splitTrackingUpstream(repo.state.head.upstream)
+          if (!upstream) return
+          const { remote, branch } = upstream
+          const source = repo.state.head.name === branch ? undefined : repo.state.head.name
           void (async () => {
-            const preview = await readPushPreview(repoId, remote, branch)
+            const preview = await readPushPreview(repoId, remote, branch, source)
             // The palette shell sits outside the confirmation provider, so it
             // asks the bar itself instead of using the push hook.
             const confirmed =
@@ -1685,14 +1700,14 @@ export default function App() {
                 : await (confirmOperation.current?.({
                     title: t('workbench.operationPreview.title.push', { branch, remote }),
                     confirmLabel: t('workbench.operationPreview.action.push'),
-                    operation: { kind: 'push', remote, branch },
+                    operation: { kind: 'push', remote, branch, source },
                   }) ?? Promise.resolve(false))
             if (!confirmed) return
-            await syncPush({ repoId, remote, branch })
+            await syncPush({ repoId, remote, branch, source })
             refresh()
           })().catch((cause) => {
             if (isPushRejection(cause)) {
-              setPushRejected({ repoId, remote, branch })
+              setPushRejected({ repoId, remote, branch, sourceBranch: source })
               return
             }
             setError(presentError(cause))
@@ -2091,6 +2106,14 @@ export default function App() {
                   navigate('profiles')
                 }}
                 settingsRequest={settingsRequest}
+                settingsRepositories={repos}
+                onSelectSettingsRepository={(target, tab) => void activate(target, { settingsTab: tab })}
+                integrationSection={integrationSection}
+                onIntegrationSection={setIntegrationSection}
+                onSelectIntegrationRepository={(target, forge) => void activate(target, { forge })}
+                onOpenForgeConnection={(forge) => {
+                  if (navigate(forge)) setIntegrationSection('connection')
+                }}
                 terminalDock={terminalDock}
                 onTerminalDockClose={() => setTerminalDock(false)}
                 historyToolbar={view === 'graph' ? (

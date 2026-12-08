@@ -14,10 +14,12 @@ import type { CommitSummary, GraphRow, RefEntry } from '../types/git'
 import {
   COLUMN_CEILINGS,
   COLUMN_FLOORS,
+  DEFAULT_AUTHOR_WIDTH,
+  MIN_VISIBLE_AUTHOR_WIDTH,
   MIN_MESSAGE_WIDTH,
   boundColumnWidths,
-  clampColumnWidths,
   graphContentWidth,
+  graphDisplayColumns,
   type GraphColumnWidths,
 } from '../lib/layout'
 import { Resizer } from './Resizer'
@@ -86,6 +88,7 @@ type Props = {
   worktreeRow?: ReactNode
   headerTools?: ReactNode
   columnWidths?: GraphColumnWidths | null
+  authorVisible?: boolean
   onColumnWidthsChange?: (widths: GraphColumnWidths | null) => void
   commits: CommitSummary[]
   rows: GraphRow[]
@@ -224,7 +227,7 @@ function defaultColumns(lanes: number, desiredRefs = 140): GraphColumnWidths {
   // Date and time on one line. 150 px fits a 12-hour system date
   // (`12/31/2026, 12:00 PM`, about 122 px at 12 px) plus the cell padding.
   const refs = Math.max(96, Math.min(desiredRefs, COLUMN_CEILINGS.refs))
-  return boundColumnWidths({ refs, graph, author: 130, date: 150 })
+  return boundColumnWidths({ refs, graph, author: DEFAULT_AUTHOR_WIDTH, date: 150 })
 }
 
 /** Linear blend used for branch-tinted rows. */
@@ -411,6 +414,7 @@ export function GraphCanvas({
   worktreeRow,
   headerTools,
   columnWidths = null,
+  authorVisible = true,
   onColumnWidthsChange,
   commits,
   rows,
@@ -486,13 +490,13 @@ export function GraphCanvas({
     () => boundColumnWidths(columnWidths ?? defaultColumns(maxLanes, refsWidth)),
     [columnWidths, maxLanes, refsWidth],
   )
-  const contentWidth = useMemo(
-    () => Math.max(viewportWidth, graphContentWidth(wantedColumns)),
-    [viewportWidth, wantedColumns],
-  )
   const layout = useMemo(
-    () => clampColumnWidths(contentWidth, wantedColumns),
-    [contentWidth, wantedColumns],
+    () => graphDisplayColumns(viewportWidth, wantedColumns, authorVisible),
+    [viewportWidth, wantedColumns, authorVisible],
+  )
+  const contentWidth = useMemo(
+    () => Math.max(viewportWidth, graphContentWidth(layout)),
+    [viewportWidth, layout],
   )
   const closestBranches = useMemo(() => {
     const tips: [string, BadgeRef[]][] = []
@@ -518,7 +522,7 @@ export function GraphCanvas({
   }, [commits, rows, pin, laneLayout, layout.refs, theme])
   const maxColumn = (key: keyof GraphColumnWidths) => COLUMN_CEILINGS[key]
   const resizeColumn = (key: keyof GraphColumnWidths, value: number) => {
-    onColumnWidthsChange?.(boundColumnWidths({ ...layout, [key]: value }))
+    onColumnWidthsChange?.(boundColumnWidths({ ...wantedColumns, [key]: value }))
   }
   const [refHover, setRefHover] = useState<RefAnchor | null>(null)
   const dragStart = useRef<{ entry: RefEntry; x: number; y: number } | null>(null)
@@ -1822,7 +1826,7 @@ export function GraphCanvas({
             <button type="button" className={styles.addRef} data-frame="icon" title={t('graph.branch.createTitle')} aria-label={t('graph.branch.create')} onClick={() => onBranchRequest(selected ?? null)}><ToolbarIcon name="plus" size={14} /></button>
           ) : null}
         </div>
-        <span>{t('graph.column.graph')}</span><div className={styles.messageHeader}><span>{t('graph.column.message')}</span>{headerTools}</div><span>{layout.author ? t('graph.column.author') : ''}</span><span>{layout.date ? t('graph.column.date') : ''}</span>
+        <span>{t('graph.column.graph')}</span><div className={styles.messageHeader}><span>{t('graph.column.message')}</span>{headerTools}</div><span data-column="author">{layout.author ? t('graph.column.author') : ''}</span><span>{layout.date ? t('graph.column.date') : ''}</span>
       </div>
       {([
         ['refs', 'graph.resizer.refs', 'right'],
@@ -1847,7 +1851,7 @@ export function GraphCanvas({
             label={t(labelKey)}
             side={side}
             value={layout[key]}
-            min={COLUMN_FLOORS[key]}
+            min={key === 'author' ? MIN_VISIBLE_AUTHOR_WIDTH : COLUMN_FLOORS[key]}
             max={maxColumn(key)}
             onChange={(value) => resizeColumn(key, value)}
             onReset={() => onColumnWidthsChange?.(null)}

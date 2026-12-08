@@ -53,12 +53,17 @@ assert.equal(remoteTrackingBranchName(entries[5]!), 'feature/foo')
 assert.equal(remoteTrackingBranchName(entries[0]!), undefined)
 
 const main = upstreamChoices(entries, 'main').map((entry) => entry.name)
-assert.deepEqual(main, ['github/main', 'origin/main'])
+assert.deepEqual(main.slice(0, 2), ['github/main', 'origin/main'])
 
 const feature = upstreamChoices(entries, 'feature/foo').map((entry) => entry.name)
-assert.deepEqual(feature, ['github/feature/foo', 'origin/feature/foo'])
+assert.deepEqual(feature.slice(0, 2), ['github/feature/foo', 'origin/feature/foo'])
 
-assert.deepEqual(upstreamChoices(entries, 'missing').map((entry) => entry.name), [])
+assert.equal(upstreamChoices(entries, 'missing').length, 6)
+assert.equal(upstreamChoices(entries, 'main', 'origin/not-main')[0]?.name, 'origin/not-main')
+const renamedTarget = pushDestinations(entries, ['origin', 'github'], 'main', 'refs/remotes/origin/not-main')
+assert.equal(renamedTarget[0]?.target, 'origin/not-main')
+assert.equal(renamedTarget[0]?.existing?.name, 'origin/not-main')
+assert.equal(renamedTarget[1]?.branch, 'main')
 assert.equal(
   upstreamChoices(entries, 'main').some((entry) => entry.name === 'origin/HEAD'),
   false,

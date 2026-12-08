@@ -511,19 +511,40 @@ pub fn read_commit_config(
         .with_detail(format!("user.name={name:?}, user.email={email:?}"))
         .with_remediation("Renseignez-les dans les profils, puis recommencez."));
     }
-    let signing = config_value(runner, worktree, "commit.gpgsign")?.is_some_and(|value| {
+    Ok(CommitConfigView {
+        name,
+        email,
+        signing: read_signing_enabled(runner, worktree)?,
+        signing_key: config_value(runner, worktree, "user.signingkey")?,
+        signing_format: config_value(runner, worktree, "gpg.format")?,
+    })
+}
+
+/// Whether Git enables commit signing for this working tree.
+pub fn read_signing_enabled(runner: &GitRunner, worktree: &Path) -> Result<bool, AppError> {
+    Ok(config_value(runner, worktree, "commit.gpgsign")?.is_some_and(|value| {
         matches!(
             value.trim().to_ascii_lowercase().as_str(),
             "true" | "yes" | "on" | "1"
         )
-    });
-    Ok(CommitConfigView {
-        name,
-        email,
-        signing,
-        signing_key: config_value(runner, worktree, "user.signingkey")?,
-        signing_format: config_value(runner, worktree, "gpg.format")?,
-    })
+    }))
+}
+
+/// Resolve the identity and signing configuration with BeeBranch's commit options.
+pub fn read_commit_config_with_options(
+    runner: &GitRunner,
+    worktree: &Path,
+    options: &CommitOptions,
+) -> Result<CommitConfigView, AppError> {
+    let mut config = read_commit_config(runner, worktree)?;
+    config.signing = options.sign.unwrap_or(config.signing);
+    if let Some(key) = &options.signing_key {
+        config.signing_key = Some(key.trim().to_owned());
+    }
+    if let Some(format) = &options.signing_format {
+        config.signing_format = Some(format.trim().to_owned());
+    }
+    Ok(config)
 }
 
 /// Create or amend a commit.
@@ -554,7 +575,7 @@ pub fn create_streaming<F>(
 where
     F: FnMut(ProcessEvent) + Send + 'static,
 {
-    let config = read_commit_config(runner, worktree)?;
+    let config = read_commit_config_with_options(runner, worktree, options)?;
     let message = options.message.trim_end_matches(['\n', '\r']).to_owned();
 
     let discovery = crate::discover::discover(runner, worktree)?;

@@ -35,7 +35,7 @@ export function useOperationConfirm() {
  * (only a force push could overwrite those commits).
  */
 export function pushNeedsConfirmation(preview: OperationPreview): boolean {
-  return Boolean(preview.blockedReason) || preview.behind > 0
+  return Boolean(preview.blockedReason) || preview.upstreamMissing || preview.behind > 0
 }
 
 /**
@@ -59,8 +59,9 @@ export function readPushPreview(
   repoId: string,
   remote: string,
   branch: string,
+  source?: string,
 ): Promise<OperationPreview | null> {
-  return readPreview(repoId, { kind: 'push', remote, branch })
+  return readPreview(repoId, { kind: 'push', remote, branch, source })
 }
 
 /** Checkout target, as the preview and the command both express it. */
@@ -138,13 +139,13 @@ export function usePushConfirm() {
   const confirmOperation = useOperationConfirm()
   const { t } = useI18n()
   return useCallback(
-    async ({ repoId, remote, branch }: { repoId: string; remote: string; branch: string }) => {
-      const preview = await readPushPreview(repoId, remote, branch)
+    async ({ repoId, remote, branch, source }: { repoId: string; remote: string; branch: string; source?: string }) => {
+      const preview = await readPushPreview(repoId, remote, branch, source)
       if (preview && !pushNeedsConfirmation(preview)) return true
       return confirmOperation({
         title: t('workbench.operationPreview.title.push', { branch, remote }),
         confirmLabel: t('workbench.operationPreview.action.push'),
-        operation: { kind: 'push', remote, branch },
+        operation: { kind: 'push', remote, branch, source },
       })
     },
     [confirmOperation, t],

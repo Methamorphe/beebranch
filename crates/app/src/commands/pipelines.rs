@@ -26,7 +26,7 @@ use crate::commands::gitlab_mr::{
     auth_event as gitlab_auth_event, client as gitlab_client,
     ensure_repo_link as ensure_gitlab_link, instance_id as gitlab_instance_id,
 };
-use crate::error::{github_error, gitlab_error, store_error};
+use crate::error::{github_error, gitlab_error};
 use crate::state::AppState;
 
 /// Pipelines fetched for one commit; enough to show every workflow that ran.
@@ -401,38 +401,17 @@ async fn resolve_provider(
     context: &RepoContext,
 ) -> Result<Option<(Provider, LinkedProject)>, AppError> {
     let gitlab_link = if gitlab_ready(state) {
-        match state
-            .store
-            .repo_link_for(repo_id, "gitlab")
-            .map_err(store_error)?
-        {
-            Some(link) => Some(link),
-            None => ensure_gitlab_link(state, repo_id, &context.remote_urls).await?,
-        }
+        ensure_gitlab_link(state, repo_id, &context.remote_urls).await?
     } else {
         None
     };
     let github_link = if github_ready(state) {
-        match state
-            .store
-            .repo_link_for(repo_id, "github")
-            .map_err(store_error)?
-        {
-            Some(link) => Some(link),
-            None => ensure_github_link(state, repo_id, &context.remote_urls).await?,
-        }
+        ensure_github_link(state, repo_id, &context.remote_urls).await?
     } else {
         None
     };
     let azure_link = if azure_ready(state) {
-        match state
-            .store
-            .repo_link_for(repo_id, "azure")
-            .map_err(store_error)?
-        {
-            Some(link) => Some(link),
-            None => ensure_azure_link(state, repo_id, &context.remote_urls).await?,
-        }
+        ensure_azure_link(state, repo_id, &context.remote_urls).await?
     } else {
         None
     };

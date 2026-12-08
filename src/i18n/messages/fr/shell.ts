@@ -203,6 +203,9 @@ const messages = {
   'shell.repoBar.fetchTitle': 'Récupérer toutes les remotes',
   'shell.repoBar.pullTitle': 'Récupérer et intégrer les commits de la branche distante',
   'shell.repoBar.pushTitle': 'Envoyer les commits de la branche courante',
+  'shell.repoBar.pushNoRemote': 'Ajoutez un remote dans la section Distantes de l’explorateur, puis cliquez sur Push.',
+  'shell.repoBar.pushUnborn': 'Créez un premier commit avant de publier cette branche.',
+  'shell.repoBar.pushDetached': 'Basculez sur une branche locale ou créez-en une avant de publier.',
   'shell.repoBar.publishTitle':
     'Publier la branche courante sur le remote et enregistrer son upstream',
   'shell.repoBar.branchTitle': 'Créer une branche dans le graphe',

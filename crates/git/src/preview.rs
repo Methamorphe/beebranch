@@ -94,6 +94,8 @@ pub enum PreviewOperation {
     Push {
         remote: String,
         branch: String,
+        #[serde(default)]
+        source: Option<String>,
     },
     Merge {
         source: String,
@@ -172,7 +174,11 @@ pub fn operation(
                 &mut preview,
             )?;
         }
-        PreviewOperation::Push { remote, branch } => {
+        PreviewOperation::Push {
+            remote,
+            branch,
+            source,
+        } => {
             validate_remote(remote)?;
             log::validate_revision(branch)?;
             let upstream =
@@ -181,10 +187,14 @@ pub fn operation(
                 preview.upstream_missing = true;
                 return Ok(preview);
             };
-            preview.commits = count(runner, worktree, &format!("{upstream}..HEAD"))?;
-            preview.behind = count(runner, worktree, &format!("HEAD..{upstream}"))?;
+            let source = source
+                .clone()
+                .unwrap_or_else(|| format!("refs/heads/{branch}"));
+            log::validate_revision(&source)?;
+            preview.commits = count(runner, worktree, &format!("{upstream}..{source}"))?;
+            preview.behind = count(runner, worktree, &format!("{source}..{upstream}"))?;
             let (files, additions, deletions) =
-                diff_stats(runner, worktree, &[format!("{upstream}...HEAD")])?;
+                diff_stats(runner, worktree, &[format!("{upstream}...{source}")])?;
             preview.files = files;
             preview.additions = additions;
             preview.deletions = deletions;

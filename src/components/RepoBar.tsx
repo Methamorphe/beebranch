@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
+import { LoaderCircle } from 'lucide-react'
 import type { RepoView, StashEntry, UndoEntry } from '../types/git'
 import { errorMessage, presentError } from '../ipc/client'
 import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetchAll, syncPush } from '../ipc/commands'
+import { repositoryRemotes, splitTrackingUpstream } from '../lib/upstreamChoices'
 import { checkoutStashMessage } from '../lib/checkoutStash'
 import { PULL_STRATEGIES, savePullStrategy, usePullStrategy } from '../lib/pullStrategy'
 import { preparePull } from '../lib/reviewedPull'
@@ -27,7 +29,7 @@ type Props = {
   onRefresh: () => void
   onNavigate: (view: ViewId) => void
   onNewBranch: () => void
-  onError: (message: string | ToastNotice) => void
+  onError: (message: string | ToastNotice | null) => void
   /** A push Git refused: the dialog decides between pull and force. */
   onPushRejected: (rejection: PushRejection) => void
   undo: UndoEntry | null
@@ -57,14 +59,13 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
   const [pending, setPending] = useState<string | null>(null)
   const setNotice = useToastChannel('repobar-notice', 'success')
   const [branches, setBranches] = useState<string[]>([])
-  const [remotes, setRemotes] = useState<string[]>([])
-  const [publish, setPublish] = useState<PublishTarget | null>(null)
+  const [publish, setPublish] = useState<{ repoId: string; target: PublishTarget } | null>(null)
   const [latestStash, setLatestStash] = useState<StashEntry | null>(null)
   const repoId = repo?.repo.repoId ?? null
   useEffect(() => {
     setLatestStash(null)
     setBranches([])
-    setRemotes([])
+    setPublish(null)
   }, [repoId])
   useEffect(() => {
     let cancelled = false
@@ -81,15 +82,13 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       .then((refs) => {
         if (cancelled) return
         setBranches(refs.data.entries.filter((entry) => entry.kind === 'branch').map((entry) => entry.name))
-        setRemotes(refs.data.remotes)
       })
       .catch(() => undefined)
     return () => { cancelled = true }
   }, [repoId, repo?.generation])
   const head = repo?.state.head
   const upstream = head?.kind === 'branch' ? head.upstream : undefined
-  const [remote, ...parts] = upstream?.split('/') ?? ['origin']
-  const remoteBranch = parts.join('/')
+  const { remote, branch: remoteBranch } = splitTrackingUpstream(upstream) ?? { remote: 'origin', branch: '' }
   const changes = repo?.state.worktree
   const stashBlocked = !changes || !(changes.staged || changes.unstaged || changes.untracked) || head?.kind === 'unborn' || Boolean(repo?.state.operation) || Boolean(repo?.state.conflicts.files.length)
   const disabled = !repoId || busy || pending !== null
@@ -140,12 +139,11 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
         onError(presentError(cause))
       })
   }
-  const publishBranch = (choice: PublishChoice) => {
-    const target = publish
-    setPublish(null)
-    if (!repoId || !target) return
-    void run(
-      'Publish',
+  const publishBranch = async (choice: PublishChoice) => {
+    if (!repoId || !publish || publish.repoId !== repoId) return
+    const { target } = publish
+    await run(
+      'Push',
       () => syncPush({
         repoId,
         remote: choice.remote,
@@ -155,42 +153,46 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       () => t('workbench.notice.branchPushed', { branch: target.branch, remote: choice.remote }),
       { repoId, remote: choice.remote, branch: target.branch },
     )
+    setPublish((current) => current === publish ? null : current)
   }
-  const sync = (kind: 'pull' | 'push') => {
-    if (!repoId) return
-    if (!upstream || !remoteBranch) {
-      // A local branch without upstream cannot be pushed yet. Publishing is
-      // one decision (push + upstream), so ask it here instead of leaving the
-      // user in the sync panel with fields to fill.
-      const current = head?.kind === 'branch' ? head.name : null
-      const target = remotes.includes('origin') ? 'origin' : remotes[0]
-      if (kind === 'push' && current && target) {
-        setNotice(null)
-        setPublish({
-          branch: current,
-          remote: target,
-          remotes: remotes.length > 0 ? remotes : [target],
-          setUpstream: true,
-        })
-        return
-      }
+  const sync = async (kind: 'pull' | 'push') => {
+    if (!repoId || disabled) return
+    if (kind === 'pull' && !remoteBranch) {
       onNavigate('sync')
       return
     }
-    if (kind === 'push') {
-      void confirmPush({ repoId, remote, branch: remoteBranch }).then((confirmed) => {
-        if (!confirmed) return
-        void run('Push', () => syncPush({ repoId, remote, branch: remoteBranch }), undefined, { repoId, remote, branch: remoteBranch })
-      })
-      return
+    if (kind === 'push') onError(null)
+    setPending(kind === 'push' ? 'Push' : 'Pull')
+    try {
+      if (kind === 'pull') {
+        const execute = await preparePull({ repoId, remote, branch: remoteBranch, strategy: pullStrategy }, confirmOperation)
+        if (execute) await run('Pull', execute, (result) => result ? pullNotice(result.data) : null)
+      } else if (head?.kind !== 'branch') {
+        onError(t(head?.kind === 'unborn' ? 'shell.repoBar.pushUnborn' : 'shell.repoBar.pushDetached'))
+      } else if (!remoteBranch) {
+        setNotice(null)
+        // A newly configured remote can have no remote-tracking refs yet.
+        // Read the configuration at click time, including remotes just added.
+        const remotes = repositoryRemotes((await refsGet(repoId)).data)
+        const remote = remotes.includes('origin') ? 'origin' : remotes[0]
+        if (remote) {
+          setPublish({ repoId, target: { branch: head.name, remote, remotes, setUpstream: true } })
+        } else {
+          onError(t('shell.repoBar.pushNoRemote'))
+        }
+      } else {
+        const source = head.name !== remoteBranch ? head.name : undefined
+        if (await confirmPush({ repoId, remote, branch: remoteBranch, source })) {
+          await run('Push', () => syncPush({ repoId, remote, branch: remoteBranch, source }),
+            () => t('workbench.notice.branchPushed', { branch: remoteBranch, remote }),
+            { repoId, remote, branch: remoteBranch, sourceBranch: source })
+        }
+      }
+    } catch (cause) {
+      onError(presentError(cause))
+    } finally {
+      setPending(null)
     }
-    setPending('Pull')
-    void preparePull({ repoId, remote, branch: remoteBranch, strategy: pullStrategy }, confirmOperation)
-      .then((execute) => {
-        if (execute) return run('Pull', execute, (result) => result ? pullNotice(result.data) : null)
-      })
-      .catch((cause) => onError(presentError(cause)))
-      .finally(() => setPending(null))
   }
   return <div className={styles.root} role="region" aria-label={t('shell.repoBar.aria')} onFocusCapture={(event) => { if (event.target instanceof HTMLElement && !event.target.closest('[popover]')) event.target.scrollIntoView({ block:'nearest', inline:'nearest' }) }}>
     <div className={styles.identity}>
@@ -218,7 +220,7 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
         return t('ops.sync.fetchAllPartial', { ok: result.data.length - failures, failed: failures })
       })}><ToolbarIcon name="fetch" /><span>Fetch</span></button>
       <div className={styles.pullSplit}>
-        <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
+        <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={t('shell.repoBar.pullTitle')} onClick={() => void sync('pull')}><ToolbarIcon name="pull" /><span>Pull</span></button>
         <ActionMenu
           label={t('ops.sync.toolbarPullStrategy', { strategy: pullStrategyLabel })}
           disabled={disabled}
@@ -238,7 +240,9 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
           ))}
         </ActionMenu>
       </div>
-      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled} title={upstream ? t('shell.repoBar.pushTitle') : t('shell.repoBar.publishTitle')} onClick={() => sync('push')}><ToolbarIcon name="push" /><span>Push</span></button>
+      <button type="button" className={`${styles.action} ${styles.gitPrimary}`} disabled={disabled || publish?.repoId === repoId} aria-busy={pending === 'Push'} title={upstream ? t('shell.repoBar.pushTitle') : t('shell.repoBar.publishTitle')} onClick={() => void sync('push')}>
+        {pending === 'Push' ? <LoaderCircle aria-hidden="true" className={styles.pushSpinner} /> : <ToolbarIcon name="push" />}<span>Push</span>
+      </button>
       <button type="button" className={styles.action} disabled={!repoId || busy} onClick={onNewBranch} title={t('shell.repoBar.branchTitle')}><ToolbarIcon name="branch" /><span>{t('common.branch')}</span></button>
       <button type="button" className={styles.action} disabled={disabled || stashBlocked} onClick={() => repoId && void run('Stash', () => stashCreate({ repoId, includeUntracked: true }), () => t('commit.stash.createdNotice'))} title={t('shell.repoBar.stashTitle')}><ToolbarIcon name="stash" /><span>Stash</span></button>
       <button type="button" className={styles.action} disabled={disabled || !latestStash || Boolean(repo?.state.operation) || Boolean(repo?.state.conflicts.files.length)} title={latestStash ? t('shell.repoBar.popTitle', { message: latestStash.message }) : t('shell.repoBar.noStash')} onClick={popLatest}><ToolbarIcon name="pop" /><span>Pop</span></button>
@@ -285,7 +289,7 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       </ActionMenu>
     </div>
     <PublishBranchBar
-      target={publish}
+      target={publish && publish.repoId === repoId ? publish.target : null}
       onCancel={() => setPublish(null)}
       onConfirm={publishBranch}
     />

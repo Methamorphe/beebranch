@@ -299,7 +299,30 @@ pub fn start(
     mode: IntegrationMode,
     fast_forward: MergeFastForward,
 ) -> Result<BranchIntegrationOutcome, AppError> {
+    start_reviewed(runner, worktree, source, target, mode, fast_forward, None)
+}
+
+/// Apply only the source and target tips the caller reviewed.
+pub fn start_reviewed(
+    runner: &GitRunner,
+    worktree: &Path,
+    source: &str,
+    target: &str,
+    mode: IntegrationMode,
+    fast_forward: MergeFastForward,
+    expected: Option<(&str, &str)>,
+) -> Result<BranchIntegrationOutcome, AppError> {
     let preview = preview(runner, worktree, source, target, mode)?;
+    if expected.is_some_and(|(source_sha, target_sha)| {
+        preview.source_sha != source_sha || preview.target_sha != target_sha
+    }) {
+        return Err(AppError::new(
+            "history.preview_outdated",
+            ErrorCategory::GitState,
+            "Les branches ont changé depuis l’aperçu.",
+        )
+        .with_remediation("Rouvrez l’aperçu pour vérifier les nouvelles positions."));
+    }
     if let Some(reason) = preview.blocked_reason.clone() {
         return Err(AppError::new(
             "branch.integration_blocked",

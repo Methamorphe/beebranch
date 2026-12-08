@@ -251,7 +251,11 @@ fn store_link(
         verified_at: beebranch_core::now_unix(),
     };
     state.store.set_repo_link(&link).map_err(store_error)?;
-    Ok(link)
+    Ok(state
+        .store
+        .repo_link_for_instance(repo_id, instance)
+        .map_err(store_error)?
+        .unwrap_or(link))
 }
 
 /// Associate `remote_urls` with the connected organization, without touching
@@ -261,19 +265,19 @@ pub(crate) async fn ensure_repo_link(
     repo_id: &str,
     remote_urls: &[String],
 ) -> Result<Option<RepoLink>, AppError> {
-    if let Some(link) = state
-        .store
-        .repo_link_for(repo_id, "azure")
-        .map_err(store_error)?
-    {
-        return Ok(Some(link));
-    }
     let instance = state
         .azure_instance
         .lock()
         .map_err(|_| AppError::internal("verrou instance Azure DevOps"))?
         .clone()
         .ok_or_else(not_configured)?;
+    if let Some(link) = state
+        .store
+        .repo_link_for_instance(repo_id, &instance.id)
+        .map_err(store_error)?
+    {
+        return Ok(Some(link));
+    }
     let normalized = normalize_url(&instance.base_url).map_err(azure_error)?;
     let remotes: Vec<_> = remote_urls
         .iter()
@@ -385,9 +389,12 @@ pub fn azure_repo_link_get(
     state: State<'_, AppState>,
     repo_id: String,
 ) -> Result<Option<RepoLinkDto>, AppError> {
+    let Ok(instance) = instance_id(&state) else {
+        return Ok(None);
+    };
     let link = state
         .store
-        .repo_link_for(&repo_id, "azure")
+        .repo_link_for_instance(&repo_id, &instance)
         .map_err(store_error)?;
     Ok(link.map(|link| link_dto(&state, link)))
 }
@@ -422,7 +429,7 @@ pub async fn azure_pr_page(
             let repo_id = input.repo_id.as_deref().unwrap_or("");
             state
                 .store
-                .repo_link_for(repo_id, "azure")
+                .repo_link_for_instance(repo_id, &instance)
                 .map_err(store_error)?
                 .map(|link| link.project_id)
                 .ok_or_else(|| {
@@ -479,7 +486,7 @@ pub async fn azure_pr_create(
         Some(id) => id,
         None => state
             .store
-            .repo_link_for(&input.repo_id, "azure")
+            .repo_link_for_instance(&input.repo_id, &instance)
             .map_err(store_error)?
             .map(|link| link.project_id)
             .ok_or_else(|| AppError::not_found("Liez d'abord le dépôt Azure DevOps."))?,

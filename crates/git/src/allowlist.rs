@@ -273,6 +273,7 @@ impl GitSubcommand {
                 const {
                     &[
                         flag("-t"),
+                        flag("-v"),
                         flag("-z"),
                         flag("--error-unmatch"),
                         flag("--cached"),
@@ -704,6 +705,7 @@ impl GitSubcommand {
                         flag("--soft"),
                         flag("--mixed"),
                         flag("--hard"),
+                        flag("--no-recurse-submodules"),
                         flag("--keep"),
                         flag("--merge"),
                     ]

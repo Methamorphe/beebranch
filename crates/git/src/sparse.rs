@@ -13,6 +13,7 @@ use crate::GitSubcommand;
 pub struct SparseView {
     pub enabled: bool,
     pub rules: Vec<String>,
+    pub paths: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,7 +67,7 @@ pub fn view(runner: &GitRunner, worktree: &Path) -> Result<SparseView, AppError>
         "core.sparseCheckout",
     ]))?;
     let enabled = status.success() && status.stdout.text_lossy().trim() == "true";
-    let rules = if enabled {
+    let rules: Vec<String> = if enabled {
         runner
             .run(&CommandSpec::new(GitSubcommand::SparseCheckout, worktree).arg("list"))?
             .ensure_success()?
@@ -78,7 +79,48 @@ pub fn view(runner: &GitRunner, worktree: &Path) -> Result<SparseView, AppError>
     } else {
         Vec::new()
     };
-    Ok(SparseView { enabled, rules })
+    let paths = if enabled {
+        literal_paths(&rules)
+    } else {
+        Some(Vec::new())
+    };
+    Ok(SparseView {
+        enabled,
+        rules,
+        paths,
+    })
+}
+
+fn literal_rules(paths: &[String]) -> String {
+    let mut rules = String::from("/*\n!/*/\n");
+    for path in paths {
+        rules.push('/');
+        for character in path.chars() {
+            if matches!(character, '*' | '?' | '[' | ']' | ' ') {
+                rules.push('\\');
+            }
+            rules.push(character);
+        }
+        rules.push('\n');
+    }
+    rules
+}
+
+fn literal_paths(rules: &[String]) -> Option<Vec<String>> {
+    if rules.first().map(String::as_str) != Some("/*")
+        || rules.get(1).map(String::as_str) != Some("!/*/")
+    {
+        return None;
+    }
+    let paths: Vec<String> = rules[2..]
+        .iter()
+        .map(|rule| rule.strip_prefix('/').map(|path| path.replace('\\', "")))
+        .collect::<Option<_>>()?;
+    let paths = validate(&paths).ok()?;
+    literal_rules(&paths)
+        .lines()
+        .eq(rules.iter().map(String::as_str))
+        .then_some(paths)
 }
 
 pub fn preview(
@@ -150,17 +192,7 @@ pub fn set(runner: &GitRunner, worktree: &Path, paths: &[String]) -> Result<Spar
             .arg("--refresh")
             .path("."),
     )?;
-    let mut rules = String::from("/*\n!/*/\n");
-    for path in paths {
-        rules.push('/');
-        for character in path.chars() {
-            if matches!(character, '*' | '?' | '[' | ']' | ' ') {
-                rules.push('\\');
-            }
-            rules.push(character);
-        }
-        rules.push('\n');
-    }
+    let rules = literal_rules(&paths);
     runner
         .run(
             &CommandSpec::new(GitSubcommand::SparseCheckout, worktree)
