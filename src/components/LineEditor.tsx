@@ -3,7 +3,8 @@ import p2 from './p2.module.css'
 
 type Props = {
   value: string
-  onChange: (value: string) => void
+  onChange?: (value: string) => void
+  readOnly?: boolean
   disabled?: boolean
   ariaLabel: string
   /** Lines to bring into view and select; a new `key` re-focuses them. */
@@ -11,7 +12,7 @@ type Props = {
 }
 
 /** Textarea with a line-number gutter that can jump to a span of lines. */
-export function LineEditor({ value, onChange, disabled, ariaLabel, focus }: Props) {
+export function LineEditor({ value, onChange, disabled, readOnly, ariaLabel, focus }: Props) {
   const area = useRef<HTMLTextAreaElement | null>(null)
   const gutter = useRef<HTMLPreElement | null>(null)
   const count = value.split('\n').length
@@ -49,10 +50,11 @@ export function LineEditor({ value, onChange, disabled, ariaLabel, focus }: Prop
         className={p2.lineArea}
         value={value}
         disabled={disabled}
+        readOnly={readOnly}
         wrap="off"
         spellCheck={false}
         aria-label={ariaLabel}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => onChange?.(event.target.value)}
         onScroll={(event) => {
           if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop
         }}

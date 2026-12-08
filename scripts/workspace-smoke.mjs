@@ -1136,7 +1136,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await setCommitMessage('')
 
   await evaluate(client, `(() => {
-    window.__operationOverride = { kind:'merge' }; window.__conflictsOverride = { files:['src/main.rs'] }
+    window.__operationOverride = { kind:'merge' }; window.__conflictsOverride = { files:['src/main.rs', 'src/lib.rs'] }
     window.__generationOverride = 6
     window.__emitTauriEvent('repo://changed', { repoId:'repo_demo', generation:6, areas:['state'] })
     return true
@@ -1144,12 +1144,39 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await waitFor(client, `document.body.innerText.includes('Opération en cours :')`, 'merge conflict state')
   await evaluate(client, `Array.from(document.querySelectorAll('main button')).find((button) => button.textContent.trim() === 'Résoudre').click()`)
   await waitFor(client, `document.querySelector('[data-central-editor] [aria-label="Résoudre les conflits par région"]') !== null`, 'central conflict regions')
-  await check('conflict-region-listed', `document.querySelector('[aria-label="Résoudre les conflits par région"] [data-region="0"]') !== null`)
-  await evaluate(client, `Array.from(document.querySelectorAll('[aria-label="Résoudre les conflits par région"] button')).find((button) => button.getAttribute('aria-label') === 'Garder theirs').click()`)
-  await check('conflict-region-choice-writes-marker-free-result', `[...document.querySelectorAll('[data-kind="focus"] code')].map((node) => node.textContent).join('\\n').trimEnd() === 'theirs'`)
+  await check('conflict-inspector-on-right', `(() => {
+    const editor = document.querySelector('[data-central-editor]').getBoundingClientRect()
+    const files = document.querySelector('#conflict-files').getBoundingClientRect()
+    return files.width > 0 && files.left >= editor.right - 1
+  })()`)
+  await click('[data-region="0"] input[aria-label*="theirs"]')
+  await check('conflict-line-choice-writes-marker-free-result', `document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
+  await click('[data-conflict-path="src/lib.rs"]')
+  await waitFor(client, `document.querySelector('[data-conflict-path="src/lib.rs"][aria-current="true"]') !== null`, 'second conflict')
+  await click('[data-conflict-path="src/main.rs"]')
+  await waitFor(client, `document.querySelector('[data-region="0"] input[aria-label*="theirs"]:checked:not(:disabled)') !== null`, 'conflict draft restored')
+  await click('#conflict-files button[data-kind="close"]')
+  await check('closing-files-keeps-draft-and-editor', `document.querySelector('#conflict-files').getBoundingClientRect().width === 0 && document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
+  await click('[aria-controls="conflict-files"]')
+  await check('files-reopen-with-selection', `document.querySelector('#conflict-files').getBoundingClientRect().width > 0 && document.querySelector('[data-conflict-path="src/main.rs"][aria-current="true"]') !== null`)
   await check('conflicts-replace-center', `document.querySelector('canvas').closest('[hidden]') !== null && !document.querySelector('[class*="historyTool"]')`)
   await screenshot('workspace-conflicts.png')
-  await click('button[aria-label="Fermer le panneau et revenir à l’arbre"]')
+  await evaluate(client, `(() => {
+    const confirm = window.confirm
+    const close = document.querySelector('[data-central-close]')
+    try {
+      window.confirm = () => false
+      close.click()
+    } finally { window.confirm = confirm }
+  })()`)
+  await check('canceling-close-keeps-conflict-draft', `document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
+  await evaluate(client, `(() => {
+    const confirm = window.confirm
+    try {
+      window.confirm = () => true
+      document.querySelector('[data-central-close]').click()
+    } finally { window.confirm = confirm }
+  })()`)
   await check('closing-conflicts-restores-graph', `document.querySelector('canvas') === window.__workspaceCanvas && !document.querySelector('[data-central-editor]')`)
   await check('operation-shown-once', `Array.from(document.querySelectorAll('body *')).filter((element) => element.children.length === 0 && /Opération en cours|opération : merge|Opération : merge/.test(element.textContent) && element.getBoundingClientRect().width > 2).length === 1`)
 

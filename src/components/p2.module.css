@@ -241,21 +241,6 @@
   resize: vertical;
 }
 
-.threeColumns {
-  display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.fileList {
-  overflow: auto;
-  border-right: 1px solid var(--border);
-  padding: 8px;
-  background: var(--surface);
-}
-
 .conflictGrid {
   display: grid;
   grid-template-rows: auto minmax(180px, 1fr);
@@ -489,7 +474,7 @@
 }
 
 @media(max-width:900px) { .setting { flex-wrap:wrap; } .settingControls { min-width:0; flex-wrap:wrap; justify-content:flex-start; } }
-@media(max-width:600px) { .page { padding:12px; } .pageColumn { padding:10px; overflow:auto; } .threeColumns { grid-template-columns:120px minmax(200px,1fr); overflow:auto; } .settingControls input,.settingControls select { min-width:0; max-width:100%; } .planList { overflow:auto; } .planRow { min-width:560px; } .sides { grid-template-columns:1fr; overflow:auto; } .side { min-height:140px; } }
+@media(max-width:600px) { .page { padding:12px; } .pageColumn { padding:10px; overflow:auto; } .settingControls input,.settingControls select { min-width:0; max-width:100%; } .planList { overflow:auto; } .planRow { min-width:560px; } .sides { grid-template-columns:1fr; overflow:auto; } .side { min-height:140px; } }
 
 .dragging { opacity:.55; }
 .dropTarget { outline:2px dashed var(--accent); outline-offset:-2px; background:var(--accent-soft); }
@@ -514,23 +499,8 @@
   .setting { align-items: flex-start; flex-direction: column; gap: 10px; }
   .settingControls { width: 100%; }
   .settingControls input, .settingControls select { width: 100%; }
-  .threeColumns { display: flex; flex-direction: column; overflow: auto; }
-  .fileList { max-height: 180px; flex-shrink: 0; border-right: 0; border-bottom: 1px solid var(--border); }
   .conflictGrid { min-height: 650px; flex-shrink: 0; }
   .footer, .resolveHeader, .sideHeader { flex-wrap: wrap; }
-}
-
-/* Keep conflict editing and operation controls inside the history tool dock. */
-.conflictsScreen .threeColumns {
-  display: grid;
-  grid-template-columns: clamp(120px, 20%, 200px) minmax(0, 1fr);
-  overflow: hidden;
-}
-
-.conflictsScreen .fileList {
-  max-height: none;
-  border-right: 1px solid var(--border);
-  border-bottom: 0;
 }
 
 .conflictsScreen .conflictGrid {
@@ -1445,13 +1415,6 @@
 }
 
 /* Per-region conflict resolution. */
-.oneColumn {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
 .conflictMain {
   display: flex;
   flex: 1;
@@ -1519,85 +1482,11 @@
   font-weight: 600;
 }
 
-.regionSides {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
-  padding: 0 10px 8px;
-}
-
-.regionSide {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--bg);
-}
-
-.regionSideOn {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.regionSideTitle {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.regionSideTitle > span + span {
-  font-size: 10.5px;
-  font-weight: 400;
-}
-
-.conflictCode {
-  margin: 0;
-  overflow: auto;
-  font: 12px/1.6 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 4;
-}
-
-.regionBaseBox {
-  padding: 0 10px 8px;
-  font-size: 12px;
-}
-
-.regionBaseBox summary {
-  cursor: pointer;
-}
-
-.regionLine {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 12px;
-}
-
-.regionLine code {
-  font-family: var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 .hunk {
   flex: none;
   width: 100%;
   min-width: 0;
   scroll-margin-top: 8px;
-}
-
-.hunk + .hunk {
-  margin-top: 10px;
-  padding-top: 10px;
-  border-top: 1px solid var(--border);
 }
 
 .diff {
@@ -1836,4 +1725,111 @@
 .conflictsScreen .sortie .footer {
   flex: none;
   border-top: 1px solid var(--border);
+}
+
+/* The conflict inspector uses the workbench dock. Only the files scroll. */
+.conflictFiles {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.conflictFiles section {
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.conflictFiles h3 {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px 4px;
+  color: var(--muted-strong);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.conflictFiles h3 span,
+.conflictFiles small { color: var(--muted); }
+
+.conflictFiles .conflictFile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--row-height);
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 0;
+  color: var(--text);
+  background: transparent;
+  text-align: left;
+}
+
+.conflictFiles button:hover { background: var(--surface-raised); }
+.conflictFiles button[aria-current='true'] {
+  background: var(--accent-soft);
+  box-shadow: inset 2px 0 var(--accent);
+}
+
+.conflictPath,
+.conflictCurrentPath {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conflictPath { flex: 1; }
+.conflictPath strong { font-weight: 600; }
+.conflictCurrentPath { flex: 0 1 auto; }
+
+.conflictsScreen .regions {
+  padding: 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.conflictsScreen .regionHeader { background: var(--surface); }
+.conflictsScreen .diff {
+  border-inline: 0;
+  border-radius: 0;
+}
+
+.conflictsScreen .diffHead:nth-child(2),
+.conflictsScreen .diffLine:nth-child(even) { border-left: 1px solid var(--border); }
+
+.conflictsScreen .diffLine {
+  align-items: center;
+  grid-template-columns: 14px 34px max-content;
+}
+.conflictsScreen .diffLine input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.conflictsScreen .diffLine:has(:checked) { box-shadow: inset 2px 0 var(--accent); }
+
+.conflictBase {
+  padding: 6px 12px;
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: 12px;
+}
+
+.conflictBase pre {
+  max-height: 10em;
+  margin: 4px 0 0;
+  overflow: auto;
+  color: var(--text);
+  font: 12px/1.6 var(--mono);
+}
+
+.conflictSideName {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.conflictSideName small {
+  color: var(--muted);
+  font-size: 11px;
 }

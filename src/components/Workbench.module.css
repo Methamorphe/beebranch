@@ -202,3 +202,12 @@
   white-space: nowrap;
   max-width: 10ch;
 }
+
+.inspectorDock[hidden] { display: none; }
+.conflictInspector { overflow: hidden; }
+.conflictInspectorBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}

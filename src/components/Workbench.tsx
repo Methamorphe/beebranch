@@ -450,6 +450,9 @@ export function Workbench({
   const [stashEntries, setStashEntries] = useState<StashEntry[]>([])
   const [rangeRequest, setRangeRequest] = useState<{ selected: string[]; head: string; branch: string; base: string; target: string } | null>(null)
   const [cherrySelection, setCherrySelection] = useState<CommitSummary[] | undefined>()
+  const [conflictDock, setConflictDock] = useState<HTMLDivElement | null>(null)
+  const [conflictDockOpen, setConflictDockOpen] = useState(() => !window.matchMedia('(max-width: 1120px)').matches)
+  const conflictFilesButton = useRef<HTMLButtonElement>(null)
   const [historyTool, setHistoryTool] = useState<'stash' | 'rebase' | 'conflicts' | null>(null)
   const [terminalHeight, setTerminalHeight] = useState(220)
   /** Unsaved conflict draft or rebase plan owned by the lower dock. */
@@ -1815,6 +1818,7 @@ export function Workbench({
           state={repo.state}
           onMutated={onMutated}
           onDirtyChange={setToolDirty}
+          inspector={conflictDock}
         />
       )
     }
@@ -2019,6 +2023,7 @@ export function Workbench({
   const appPage = APP_PAGES.includes(view)
   const centerTool = ['diff', 'conflicts', 'rebase', 'fileHistory', 'profiles', 'workspaces', 'gitlab', 'github', 'azure', 'integrations', 'recovery', 'terminal', ...EXPLORER_CENTER_VIEWS].includes(view) ? tool : null
   const centerActive = Boolean(previewDiff || centerTool || historyTool)
+  const conflictActive = view === 'conflicts' || (!centerTool && historyTool === 'conflicts')
   const navigatorTools = Object.fromEntries((['patches', 'sync', 'activity', 'tools'] as ViewId[]).map((id) => [id, renderTool(id)]))
 
   /** References the graph may draw: hidden ones removed, solo respected. */
@@ -2177,7 +2182,7 @@ export function Workbench({
     if (kind === 'rebase') setRebaseBase(base)
     setCherrySelection(undefined)
     setHistoryTool(kind)
-    setToolDirty(false)
+    if (historyTool !== kind) setToolDirty(false)
     return true
   }
   openConflictsRef.current = () => { openHistoryTool('conflicts') }
@@ -2939,6 +2944,13 @@ export function Workbench({
             <div className={styles.previewHeading}>
               <span>{centerTool && toolLabel ? <><ViewIcon view={forgeView ? 'integrations' : view} size={14} /> {t(toolLabel)}</> : historyTool ? toolTitle : t('workbench.preview.ariaLabel')}</span>
               <code>{previewDiff?.path}</code>
+              {conflictActive ? (
+                <button ref={conflictFilesButton} type="button" className={styles.historyMenu}
+                  aria-expanded={conflictDockOpen} aria-controls="conflict-files"
+                  onClick={() => setConflictDockOpen((open) => !open)}>
+                  {t('common.files')}
+                </button>
+              ) : null}
               <button type="button" aria-label={t(previewDiff ? 'workbench.preview.closeAriaLabel' : 'workbench.workspace.closeTool')}
                 data-central-close data-frame="icon" data-kind="close" onClick={() => {
                   if (centerTool) onNavigate('graph')
@@ -2952,7 +2964,7 @@ export function Workbench({
                 onAmendHead={(sha) => setAmendTarget({ sha, subject: '' })}
                 onNavigateConflicts={() => openHistoryTool('conflicts')} /> :
               historyTool === 'conflicts' ? <ConflictsPanel repoId={repoId} generation={generation} state={repo.state}
-                onMutated={onMutated} onDirtyChange={setToolDirty} /> : previewDiff ? <div className={styles.diffPreview}
+                onMutated={onMutated} onDirtyChange={setToolDirty} inspector={conflictDock} /> : previewDiff ? <div className={styles.diffPreview}
                   aria-label={t('workbench.preview.ariaLabel')} aria-busy={diffLoading}>
                 {diffError ? <div className={styles.error} role="alert">{diffError}</div> : null}
                 {diffLoading && !report ? <div className={styles.placeholder}>{t('workbench.preview.loading')}</div> : report ?
@@ -2967,7 +2979,42 @@ export function Workbench({
             </div>
           </div> : null}
         </div>
-        {!appPage && (comparison || selected || showWorktree) ? (
+        {conflictActive ? (
+          <div className={styles.inspectorDock} hidden={!conflictDockOpen}>
+            <Resizer
+              className={styles.inspectorResizer}
+              label={t('workbench.inspector.resizeLabel')}
+              side="left"
+              value={layout.inspector}
+              min={INSPECTOR_MIN}
+              max={inspectorMax}
+              onChange={(inspector) => onLayoutChange({ inspector })}
+              onReset={() => onLayoutChange({ inspector: defaultInspectorWidth() })}
+            />
+            <aside id="conflict-files" className={`${styles.worktreePanel} ${styles.conflictInspector}`}
+              aria-label={t('ops.conflicts.filesHeader')}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return
+                event.preventDefault()
+                setConflictDockOpen(false)
+                conflictFilesButton.current?.focus()
+              }}>
+              <div className={styles.worktreeHeading}>
+                <strong>{t('common.files')}</strong>
+                <span>{repo.state.head?.kind === 'branch' ? repo.state.head.name : 'HEAD'}</span>
+                <button type="button" data-frame="icon" data-kind="close"
+                  aria-label={t('workbench.inspector.closeWorktreeAriaLabel')}
+                  onClick={() => {
+                    setConflictDockOpen(false)
+                    conflictFilesButton.current?.focus()
+                  }}>
+                  <ToolbarIcon name="x" size={14} />
+                </button>
+              </div>
+              <div ref={setConflictDock} className={styles.conflictInspectorBody} />
+            </aside>
+          </div>
+        ) : !appPage && (comparison || selected || showWorktree) ? (
           <div className={styles.inspectorDock}>
             <Resizer
               className={styles.inspectorResizer}

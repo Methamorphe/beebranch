@@ -1,7 +1,7 @@
 import type { ConflictRegion, ConflictView, HeadState, InProgressOperation } from '../types/git'
 
 /** Lines kept for one marker block. A region without a choice stays undecided. */
-export type RegionChoice = { ours: boolean[]; theirs: boolean[]; base: boolean }
+export type RegionChoice = { ours: boolean[]; theirs: boolean[]; base: boolean; theirsFirst?: boolean }
 export type Choices = Record<number, RegionChoice>
 export type PresetKind = 'ours' | 'theirs' | 'both' | 'base'
 export type ChoiceKind = PresetKind | 'custom'
@@ -44,11 +44,8 @@ export function assembleRegions(
     const choice = choices[region.index]
     if (!choice) {
       out.push(...lines.slice(region.start - 1, region.end))
-    } else if (choice.base) {
-      out.push(...region.base)
     } else {
-      out.push(...region.ours.filter((_, index) => choice.ours[index]))
-      out.push(...region.theirs.filter((_, index) => choice.theirs[index]))
+      out.push(...(chosenLines(region, choice) ?? []))
     }
     cursor = region.end
   }
@@ -165,14 +162,13 @@ export function pairConflictLines(ours: string[], theirs: string[]): DiffRow[] {
   return rows
 }
 
-/** Lines a decided region contributes, in ours-then-theirs order. */
+/** Lines a decided region contributes in the selected order. */
 export function chosenLines(region: ConflictRegion, choice: RegionChoice | undefined): string[] | null {
   if (!choice) return null
   if (choice.base) return region.base
-  return [
-    ...region.ours.filter((_, index) => choice.ours[index]),
-    ...region.theirs.filter((_, index) => choice.theirs[index]),
-  ]
+  const ours = region.ours.filter((_, index) => choice.ours[index])
+  const theirs = region.theirs.filter((_, index) => choice.theirs[index])
+  return choice.theirsFirst ? [...theirs, ...ours] : [...ours, ...theirs]
 }
 
 export type SortieLine = {

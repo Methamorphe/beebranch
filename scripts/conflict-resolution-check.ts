@@ -58,6 +58,13 @@ const full = assembleRegions(working, regions, {
 assert.equal(full, 'name: app\nversion: 1.13\nsdk: 3\na\nb\n')
 assert.equal(countMarkers(full), 0)
 
+// The same selected order reaches the output preview and the saved file.
+const reversed = { 0: { ...presetChoice(regions[0], 'both'), theirsFirst: true } }
+assert.ok(assembleRegions(working, regions, reversed).startsWith('name: app\nversion: 1.28\nversion: 1.13\n'))
+assert.deepEqual(sortieWindow(working, regions, reversed, 0)
+  .filter((line) => line.role === 'focus').map((line) => line.text), ['version: 1.28', 'version: 1.13'])
+
+
 // Choice kinds round-trip, and partial line picks read as custom.
 for (const kind of ['ours', 'theirs', 'both'] as const) {
   assert.equal(choiceKind(presetChoice(regions[0], kind)), kind)

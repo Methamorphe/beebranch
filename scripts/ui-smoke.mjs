@@ -285,7 +285,7 @@ function mockScript(commits, rows, diffLines) {
       { line: 1, sha: commits[0].sha, author: 'Alice', authorMail: 'a@b.c', authorTime: 1700000000, summary: 'first', content: 'fn main()', previous: undefined, groupStart: true },
       { line: 2, sha: commits[0].sha, author: 'Alice', authorMail: 'a@b.c', authorTime: 1700000000, summary: 'first', content: '{}', previous: undefined, groupStart: false },
     ] }),
-    conflict_get: () => ({ path: 'src/main.rs', eol: 'lf', hasMarkers: true, markerLines: [1, 3, 5], resolved: false, binary: false, tooLarge: false,
+    conflict_get: (args) => ({ path: args.request.path, eol: 'lf', hasMarkers: true, markerLines: [1, 3, 5], resolved: false, binary: false, tooLarge: false,
       ours: { content: 'ours\\n', bytes: 5, truncated: false },
       theirs: { content: 'theirs\\n', bytes: 7, truncated: false },
       working: { content: '<<<<<<< HEAD\\nours\\n=======\\ntheirs\\n>>>>>>> theirs\\n', bytes: 43, truncated: false },
@@ -3416,24 +3416,22 @@ try {
     window.__generationOverride = 41
     window.__emitTauriEvent('repo://changed', { repoId: 'repo_demo', generation: 41, areas: ['state'] })
   })()`)
-  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim().startsWith('Conflits et opération')).click()`)
-  await waitFor(client, `document.querySelector('section[aria-label="Conflits et opération"] textarea') !== null`, 'history operation panel')
-  await waitFor(client, `!document.querySelector('section[aria-label="Conflits et opération"] textarea').disabled`, 'conflict loaded')
-  assertUI('history-continue-blocked-until-resolved', await evaluate(client, `[...document.querySelectorAll('section[aria-label="Conflits et opération"] button')].find((button) => button.textContent.trim() === 'Continuer').disabled`))
-  await evaluate(client, `document.querySelector('section[aria-label="Conflits et opération"] [aria-label="Résoudre les conflits par région"] button[aria-pressed]').click()`)
-  await evaluate(client, `[...document.querySelectorAll('section[aria-label="Conflits et opération"] button')].find((button) => button.textContent.includes('Marquer résolu')).click()`)
-  await waitFor(client, `!document.querySelector('section[aria-label="Conflits et opération"] textarea')`, 'last conflict resolved')
+  await evaluate(client, `[...document.querySelectorAll('main button')].find((button) => button.textContent.trim() === 'Résoudre').click()`)
+  await waitFor(client, `document.querySelector('[data-central-editor] [data-region] input:not(:disabled)') !== null`, 'conflict loaded')
+  assertUI('history-continue-blocked-until-resolved', await evaluate(client, `[...document.querySelectorAll('[data-conflict-operation] button')].find((button) => button.textContent.trim() === 'Continuer').disabled`))
+  await evaluate(client, `document.querySelector('[data-central-editor] [data-region] input').click()`)
+  await evaluate(client, `[...document.querySelectorAll('[data-central-editor] button')].find((button) => button.textContent.includes('Marquer résolu')).click()`)
+  await waitFor(client, `document.querySelector('#conflict-files h3')?.textContent.includes('Fichiers résolus')`, 'last conflict resolved')
   assertUI('history-last-conflict-keeps-operation-controls', await evaluate(client, `(() => {
-    const buttons = [...document.querySelectorAll('section[aria-label="Conflits et opération"] button')]
+    const buttons = [...document.querySelectorAll('[data-conflict-operation] button')]
     return !buttons.find((button) => button.textContent.trim() === 'Continuer')?.disabled
       && buttons.some((button) => button.textContent.trim() === 'Abandonner')
       && !buttons.some((button) => button.textContent.trim() === 'Sauter')
-      && document.querySelector('canvas').getBoundingClientRect().height > 100
   })()`))
   await screenshot(client, 'history-last-conflict.png')
-  await evaluate(client, `[...document.querySelectorAll('section[aria-label="Conflits et opération"] button')].find((button) => button.textContent.trim() === 'Continuer').click()`)
+  await evaluate(client, `[...document.querySelectorAll('[data-conflict-operation] button')].find((button) => button.textContent.trim() === 'Continuer').click()`)
   await waitFor(client, `window.__historyContinued && !document.body.innerText.includes('Opération en cours :')`, 'merge continued from history')
-  assertUI('history-merge-completed-without-navigation', await evaluate(client, `document.querySelector('main h1').textContent === 'Historique' && document.querySelector('canvas').getBoundingClientRect().height > 100 && !document.querySelector('section[aria-label="Conflits et opération"]')`))
+  assertUI('history-merge-completed-without-navigation', await evaluate(client, `document.querySelector('main h1').textContent === 'Historique' && document.querySelector('canvas').getBoundingClientRect().height > 100 && !document.querySelector('#conflict-files')`))
   await evaluate(client, `(() => {
     window.__TAURI_INTERNALS__.invoke = window.__historyScenarioOriginal
     delete window.__historyScenarioOriginal
