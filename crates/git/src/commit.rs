@@ -522,12 +522,14 @@ pub fn read_commit_config(
 
 /// Whether Git enables commit signing for this working tree.
 pub fn read_signing_enabled(runner: &GitRunner, worktree: &Path) -> Result<bool, AppError> {
-    Ok(config_value(runner, worktree, "commit.gpgsign")?.is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "true" | "yes" | "on" | "1"
-        )
-    }))
+    Ok(
+        config_value(runner, worktree, "commit.gpgsign")?.is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "true" | "yes" | "on" | "1"
+            )
+        }),
+    )
 }
 
 /// Resolve the identity and signing configuration with BeeBranch's commit options.
