@@ -140,12 +140,37 @@ pub fn spawn_fetch<F>(
 where
     F: FnMut(ProcessEvent) + Send + 'static,
 {
+    let spec = fetch_spec(worktree, remote, operation)?;
+    runner.spawn(&spec, on_event).map_err(AppError::from)
+}
+
+/// Fetch every branch into the remote-tracking namespace, even for single-branch clones.
+pub fn spawn_fetch_all_branches<F>(
+    runner: &GitRunner,
+    worktree: &Path,
+    remote: &str,
+    operation: &OperationContext,
+    on_event: F,
+) -> Result<RunningCommand, AppError>
+where
+    F: FnMut(ProcessEvent) + Send + 'static,
+{
+    let spec = fetch_spec(worktree, remote, operation)?
+        .arg("--refmap=")
+        .arg(format!("+refs/heads/*:refs/remotes/{remote}/*"));
+    runner.spawn(&spec, on_event).map_err(AppError::from)
+}
+
+fn fetch_spec(
+    worktree: &Path,
+    remote: &str,
+    operation: &OperationContext,
+) -> Result<CommandSpec, AppError> {
     validate_remote(remote)?;
-    let spec = streaming_spec(GitSubcommand::Fetch, worktree, operation)
+    Ok(streaming_spec(GitSubcommand::Fetch, worktree, operation)
         .arg("--prune")
         .arg("--progress")
-        .arg(remote);
-    runner.spawn(&spec, on_event).map_err(AppError::from)
+        .arg(remote))
 }
 
 /// Resolve the effective pull strategy, following Git's own precedence:

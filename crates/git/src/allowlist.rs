@@ -595,6 +595,7 @@ impl GitSubcommand {
             Self::Fetch => {
                 const {
                     &[
+                        flag("--refmap="),
                         flag("--prune"),
                         flag("-p"),
                         flag("--progress"),

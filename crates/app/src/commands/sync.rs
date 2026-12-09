@@ -264,7 +264,7 @@ async fn fetch_remote(
             let runner = &runner;
             let worktree = discovery.worktree()?;
             let context = beebranch_git::OperationContext::new(&owned_id, "fetch");
-            let command = sync::spawn_fetch(
+            let command = sync::spawn_fetch_all_branches(
                 runner,
                 worktree,
                 &owned_remote,

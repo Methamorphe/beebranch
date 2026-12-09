@@ -171,6 +171,10 @@ function mockScript(commits, rows, diffLines) {
         state: { ...repo.state, operation:null, conflicts:{ files:[] }, worktree:{ staged:0, unstaged:0, untracked:0, conflicted:0 } },
         generation: 3 }
     },
+    sync_fetch_all: ({ request }) => {
+      (window.__fetchAllCalls ??= []).push(request.repoId)
+      return { data: [], generation: repo.generation, state: repo.state }
+    },
     repo_list_open: () => [repo.repo],
     repo_get_state: (args) => {
       (window.__stateCalls ??= []).push(args)
@@ -801,6 +805,7 @@ try {
     throw new Error('recent repository button not found')
   }
 
+  await waitFor(client, `(window.__fetchAllCalls ?? []).includes('repo_demo')`, 'fetch all remotes on repository open')
   await waitFor(client, `document.querySelector('canvas') !== null`, 'graph canvas')
   await delay(500)
 

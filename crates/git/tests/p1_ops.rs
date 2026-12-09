@@ -1081,6 +1081,44 @@ fn synced_fixture() -> (Fixture, tempfile::TempDir, tempfile::TempDir) {
     (fixture, bare, peer)
 }
 
+#[test]
+fn fetch_all_branches_ignores_single_branch_refspecs() {
+    let (fixture, bare, _) = synced_fixture();
+    fixture.run(
+        GitSubcommand::Push,
+        &["origin", "HEAD:refs/heads/topic"],
+        &[],
+    );
+    fixture.commit("latest.txt", "latest\n", "latest");
+    let latest = fixture.rev_parse(&["HEAD"]);
+    // Update the branch directly on the remote, leaving origin/topic stale.
+    fixture.run(
+        GitSubcommand::Push,
+        &[bare.path().to_str().unwrap(), "HEAD:refs/heads/topic"],
+        &[],
+    );
+    fixture.run(
+        GitSubcommand::Config,
+        &[
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+        &[],
+    );
+    assert_ne!(fixture.rev_parse(&["refs/remotes/origin/topic"]), latest);
+    let command = sync::spawn_fetch_all_branches(
+        fixture.runner(),
+        fixture.path(),
+        "origin",
+        &beebranch_git::OperationContext::default(),
+        |_| {},
+    )
+    .expect("spawn fetch");
+    sync::finish(command, SyncKind::Fetch, || None).expect("fetch");
+    assert_eq!(fixture.rev_parse(&["refs/remotes/origin/topic"]), latest);
+    assert_eq!(fixture.rev_parse(&["HEAD"]), latest);
+}
+
 fn pull_from_origin(
     fixture: &Fixture,
     strategy: PullStrategy,

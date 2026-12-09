@@ -339,6 +339,19 @@ export default function App() {
     }
   }, [])
 
+  const fetchRepositoryInBackground = useCallback((repoId: string) => {
+    if (syncInProgress(repoId)) return
+    void syncFetchAll(repoId).then(({ generation, state }) => {
+      // The result also covers fast local remotes that finish before the
+      // newly opened tab subscribes to repo://changed.
+      setRepos((current) => current.map((entry) =>
+        entry.repo.repoId === repoId && generation > entry.generation
+          ? { ...entry, generation, state }
+          : entry,
+      ))
+    }).catch(() => undefined)
+  }, [])
+
   const rememberWorkspaceRepo = useCallback((workspaceId: string | null, repoId: string | null) => {
     if (!workspaceId || !repoId) {
       return
@@ -818,6 +831,7 @@ export default function App() {
       try {
         const opened = await repoOpen(path)
         upsert(opened)
+        fetchRepositoryInBackground(opened.repo.repoId)
         setLauncherOpen(false)
         setDiffRequest(null)
         setView('graph')
@@ -831,7 +845,7 @@ export default function App() {
         setBusy(false)
       }
     },
-    [attachOpenedRepo, reloadRecent, upsert],
+    [attachOpenedRepo, fetchRepositoryInBackground, reloadRecent, upsert],
   )
 
   /**
@@ -1191,10 +1205,8 @@ export default function App() {
       setGraphFocus((current) => current + 1)
     }
     rememberWorkspaceRepo(activeWorkspaceId, target)
-    if (destination && 'repositoryTab' in destination && !syncInProgress(target)) {
-      // Keep navigation independent of network failures. Successful fetches
-      // already invalidate the repository through repo://changed.
-      void syncFetchAll(target).catch(() => undefined)
+    if (destination && 'repositoryTab' in destination) {
+      fetchRepositoryInBackground(target)
     }
     try {
       const refreshed = await repoGetState(target)
