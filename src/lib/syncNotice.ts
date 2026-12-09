@@ -9,6 +9,13 @@ import type { SyncOutcome } from '../types/git'
  * The notice area is narrow: the decisive fact comes first.
  */
 export function pullNotice(outcome: SyncOutcome | null | undefined): string {
+  const summary = pullSummary(outcome)
+  return outcome?.localChangesRestored
+    ? summary + t('workbench.notice.localChangesRestored')
+    : summary
+}
+
+function pullSummary(outcome: SyncOutcome | null | undefined): string {
   const behind = outcome?.behindUpstream
   if (typeof behind === 'number' && behind > 0) {
     return plural(

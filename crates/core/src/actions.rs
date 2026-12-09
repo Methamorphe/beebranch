@@ -67,7 +67,7 @@ impl DestructiveAction {
                 "Les lignes sélectionnées du worktree sont remplacées par la version de l'index."
             }
             Self::ResetHard => {
-                "HEAD, l'index et le worktree sont réinitialisés ; les modifications suivies non commitées sont perdues."
+                "La branche, l’index et les fichiers suivis sont réinitialisés après sauvegarde."
             }
             Self::BranchDelete => "La référence de branche est supprimée ; le commit reste dans le reflog.",
             Self::BranchDeleteMany => {
@@ -115,7 +115,6 @@ impl DestructiveAction {
             self,
             Self::DiscardFile
                 | Self::DiscardHunk
-                | Self::ResetHard
                 | Self::ForcePush
                 | Self::AbortOperation
                 | Self::SubmoduleRemove

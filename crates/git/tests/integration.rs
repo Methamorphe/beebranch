@@ -293,6 +293,39 @@ fn rebase_drop_moves_source_onto_target_without_moving_target() {
 }
 
 #[test]
+fn reviewed_rebase_refuses_a_moved_base_without_checking_out_the_source() {
+    let fixture = Fixture::new();
+    fixture.commit("base.txt", "base\n", "base");
+    let main = current_branch(&fixture);
+    fixture.switch_new("feature");
+    fixture.commit("feature.txt", "feature\n", "feature");
+    fixture.switch(&main);
+    let runner = fixture.runner();
+    let preview = integration::preview(
+        runner,
+        fixture.path(),
+        "feature",
+        &main,
+        IntegrationMode::Rebase,
+    )
+    .unwrap();
+    fixture.commit("main.txt", "new base\n", "move base");
+    let error = integration::start_reviewed(
+        runner,
+        fixture.path(),
+        "feature",
+        &main,
+        IntegrationMode::Rebase,
+        MergeFastForward::Auto,
+        Some((&preview.source_sha, &preview.target_sha)),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "history.preview_outdated");
+    assert_eq!(current_branch(&fixture), main);
+    assert_eq!(fixture.rev_parse(&["feature"]), preview.source_sha);
+}
+
+#[test]
 fn rebase_drop_preserves_base_when_feature_is_already_ahead() {
     for start_on_source in [false, true] {
         let fixture = Fixture::new();

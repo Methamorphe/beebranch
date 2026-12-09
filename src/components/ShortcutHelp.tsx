@@ -10,6 +10,7 @@ const FIXED: { keys: string; label: MessageKey }[] = [
   { keys: 'Esc', label: 'common.shortcutHelp.close' },
   { keys: 'Mod+Enter', label: 'common.shortcutHelp.commit' },
   { keys: '← → ↑ ↓', label: 'common.shortcutHelp.diffFiles' },
+  { keys: '␣ / ↵', label: 'common.shortcutHelp.stageFile' },
   { keys: 'Mod+Alt+1…9', label: 'common.shortcutHelp.favourites' },
 ]
 

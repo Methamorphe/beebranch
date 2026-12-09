@@ -1,0 +1,46 @@
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  overflow-wrap: anywhere;
+}
+
+.section,
+.workflows {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.section {
+  display: grid;
+  gap: 10px;
+}
+
+.fields,
+.workflows {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+
+.workflow {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workflow button {
+  align-self: flex-start;
+  margin-top: auto;
+}
+
+.fields select,
+.workflow :is(input, select) {
+  width: 100%;
+  min-width: 0;
+}

@@ -19,10 +19,14 @@ import {
   branchIntegrationStart,
   branchRename,
   branchUpstream,
+  commitConfig,
   commitGet,
   diffGet,
   fileContentGet,
+  historyRebaseRange,
+  historySquashMerge,
   historyCherryPick,
+  historyHardReset,
   historyReset,
   historyRevert,
   openExternalUrl,
@@ -36,18 +40,20 @@ import {
   tagDelete,
   tagPush,
   stashList,
+  stashFilePreview,
+  stashRename,
+  stashRestoreFile,
   stashApply,
   stashCreate,
   stashDrop,
   stashPop,
-  syncFetchAll,
   syncPull,
   syncPush,
   type CloneInput,
   type DiffRequest,
 } from '../ipc/commands'
 import { save as saveNativeDialog } from '@tauri-apps/plugin-dialog'
-import { errorMessage, presentError } from '../ipc/client'
+import { errorCode, errorMessage, presentError } from '../ipc/client'
 import { recoveryFor } from '../lib/errorRecovery'
 import { formatNumber, useI18n } from '../i18n'
 import { isCheckoutableRef, resolveGraphRef, shortRevision } from '../lib/graphRefs'
@@ -56,6 +62,8 @@ import {
   localTracking,
   pushDestinations,
   repositoryRemotes,
+  remoteTrackingBranchName,
+  splitTrackingUpstream,
   suggestLocalName,
   upstreamChoices,
   type PushDestination,
@@ -84,7 +92,6 @@ import type {
   RefsSnapshot,
   RepoView,
   StashEntry,
-  UndoEntry,
   Workspace,
 } from '../types/git'
 import { matchGraphCommits, stepGraphFind } from '../lib/graphFind'
@@ -115,6 +122,7 @@ import { PatchesPanel } from './PatchesPanel'
 import { PipelinesPanel } from './PipelinesPanel'
 import { ProfilesPanel, type SettingsTab } from './ProfilesPanel'
 import { PublishBranchBar, type PublishChoice, type PublishTarget } from './PublishBranchBar'
+import { HardResetBar } from './HardResetBar'
 import {
   MergeRemoteBar,
   RemoteCheckoutBar,
@@ -132,6 +140,8 @@ import { ReviewRequestsPanel } from './ReviewRequestsPanel'
 import { CommitPanel } from './CommitPanel'
 import { TerminalPanel } from './TerminalPanel'
 import { DiffViewer, type DocumentReader, type ImageReader } from './DiffViewer'
+import type { ForgeHubTab } from './ForgeHubHeader'
+import type { ForgeProvider } from '../lib/forgeProjects'
 import { IntegrationsPanel } from './IntegrationsPanel'
 import { azureForge, githubForge, gitlabForge, newReviewUrl } from '../lib/forge'
 
@@ -166,15 +176,18 @@ import { GraphCanvas } from './GraphCanvas'
 import { RecoveryPanel } from './RecoveryPanel'
 import { RepoStatus } from './RepoStatus'
 import { SearchPanel } from './SearchPanel'
+import { ConflictTargetStatus } from './ConflictTargetStatus'
 import { SquashDialog } from './SquashDialog'
 import { SyncPanel } from './SyncPanel'
 import { AutoFetchPrompt } from './AutoFetchPrompt'
-import { loadAutoFetchMinutes, onAutoFetchChanged } from '../lib/autoFetch'
 import { TagDialog } from './TagDialog'
 import { ToolsPanel } from './ToolsPanel'
 import { WorktreeDialog } from './WorktreeDialog'
 import shared from './p1.module.css'
 import styles from './Workbench.module.css'
+
+/** Graph option: dim commits whose author is not the configured Git user. */
+const HIGHLIGHT_MINE_PREFERENCE = 'ui.graph.highlightMine'
 
 type Props = {
   repo: RepoView | null
@@ -184,6 +197,8 @@ type Props = {
   branchRequest: number
   /** Bumped by Mod+F / palette to open the in-graph find bar. */
   findRequest: number
+  /** Bumped by the "go to HEAD" shortcut / palette entry. */
+  headRequest?: number
   historyRequest: { kind: 'stash' | 'rebase' | 'conflicts'; serial: number } | null
   /** Bumped when the shell asks for the history instead of a docked tool. */
   graphFocus: number
@@ -193,8 +208,6 @@ type Props = {
   onMutated: () => void
   /** Undo the latest operation, or only `expectedId` when it is still the latest. */
   onUndo: (expectedId?: string) => Promise<unknown>
-  /** Next operation to undo, so a panel can offer to undo its own action only. */
-  undoTop?: UndoEntry | null
   onNavigate: (view: ViewId) => boolean
   onRegisterNavigationGuard: (guard: (() => boolean) | null) => void
   gitlabConnected: boolean
@@ -229,6 +242,12 @@ type Props = {
   onTerminalDockClose: () => void
   /** Which settings tab the gear or the account mark asked for. */
   settingsRequest?: { tab: SettingsTab; serial: number } | null
+  settingsRepositories: RepoView[]
+  integrationSection: ForgeHubTab
+  onIntegrationSection: (tab: ForgeHubTab) => void
+  onSelectIntegrationRepository: (repoId: string, forge: ForgeProvider) => void
+  onOpenForgeConnection: (forge: ForgeProvider) => void
+  onSelectSettingsRepository: (repoId: string, tab: SettingsTab) => void
   /** Opens the profiles tab from an identity error. */
   onOpenProfiles?: () => void
 }
@@ -293,18 +312,12 @@ type RefMenuState = {
   y: number
   renaming: boolean
   name: string
+  fastForward: boolean
 }
 
-/**
- * Remote that receives a push of this local branch. The backend runs
- * `git push <remote> <branch>`, so the pushed ref is always the local name;
- * the upstream only selects the remote.
- */
 function pushTarget(entry: RefEntry) {
-  const upstream = entry.upstream?.replace(/^refs\/remotes\//, '')
-  const [remote] = upstream?.split('/') ?? []
-  const name = remote || 'origin'
-  return { remote: name, target: `${name}/${entry.name}` }
+  const { remote, branch } = splitTrackingUpstream(entry.upstream) ?? { remote: 'origin', branch: entry.name }
+  return { remote, branch, target: `${remote}/${branch}` }
 }
 
 /**
@@ -323,6 +336,7 @@ export function Workbench({
   worktreeRequest,
   branchRequest,
   findRequest,
+  headRequest = 0,
   diffRequest,
   historyRequest,
   graphFocus,
@@ -330,7 +344,6 @@ export function Workbench({
   onOpenRepo,
   onMutated,
   onUndo,
-  undoTop = null,
   onNavigate,
   onRegisterNavigationGuard,
   gitlabConnected,
@@ -358,6 +371,12 @@ export function Workbench({
   onPushRejected,
   onOpenProfiles,
   settingsRequest = null,
+  settingsRepositories,
+  integrationSection,
+  onIntegrationSection,
+  onSelectIntegrationRepository,
+  onOpenForgeConnection,
+  onSelectSettingsRepository,
   historyToolbar = null,
   terminalDock,
   onTerminalDockClose,
@@ -429,6 +448,11 @@ export function Workbench({
   const [stashBusy, setStashBusy] = useState(false)
   const stashPending = useRef(false)
   const [stashEntries, setStashEntries] = useState<StashEntry[]>([])
+  const [rangeRequest, setRangeRequest] = useState<{ selected: string[]; head: string; branch: string; base: string; target: string } | null>(null)
+  const [cherrySelection, setCherrySelection] = useState<CommitSummary[] | undefined>()
+  const [conflictDock, setConflictDock] = useState<HTMLDivElement | null>(null)
+  const [conflictDockOpen, setConflictDockOpen] = useState(() => !window.matchMedia('(max-width: 1120px)').matches)
+  const conflictFilesButton = useRef<HTMLButtonElement>(null)
   const [historyTool, setHistoryTool] = useState<'stash' | 'rebase' | 'conflicts' | null>(null)
   const [terminalHeight, setTerminalHeight] = useState(220)
   /** Unsaved conflict draft or rebase plan owned by the lower dock. */
@@ -444,7 +468,7 @@ export function Workbench({
   }, [toolDirty, onRegisterNavigationGuard, t])
   useEffect(() => {
     let cancelled = false
-    if (repoId) void stashList(repoId).then((entries) => { if (!cancelled) setStashEntries(entries) }).catch(() => undefined)
+    if (repoId) void stashList(repoId, generation).then((entries) => { if (!cancelled) setStashEntries(entries) }).catch(() => undefined)
     return () => { cancelled = true }
   }, [repoId, generation])
   const [rebaseBase, setRebaseBase] = useState('')
@@ -505,46 +529,6 @@ export function Workbench({
     [repoId],
   )
 
-  /**
-   * Background auto-fetch. The interval lives in `git.autoFetchMinutes`; `0`
-   * disables it. The timer restarts when the value changes (Settings, Sync
-   * panel or first-open prompt). Failures stay silent: a background fetch
-   * never interrupts the user with an error, and the manual Fetch reports them.
-   */
-  useEffect(() => {
-    if (!repoId) {
-      return
-    }
-    const id = repoId
-    let cancelled = false
-    let timer: number | undefined
-    const stop = () => {
-      if (timer !== undefined) {
-        window.clearInterval(timer)
-        timer = undefined
-      }
-    }
-    const start = () => {
-      void loadAutoFetchMinutes()
-        .then((minutes) => {
-          stop()
-          if (cancelled || minutes <= 0) {
-            return
-          }
-          timer = window.setInterval(() => {
-            void syncFetchAll(id).catch(() => undefined)
-          }, minutes * 60_000)
-        })
-        .catch(() => undefined)
-    }
-    start()
-    const unsubscribe = onAutoFetchChanged(start)
-    return () => {
-      cancelled = true
-      unsubscribe()
-      stop()
-    }
-  }, [repoId])
   const pushActionError = useToastChannel('workbench-error', 'error')
   const openConflictsRef = useRef<() => void>(() => {})
   const setActionError = useCallback((message: string | ToastNotice | null) => {
@@ -565,6 +549,28 @@ export function Workbench({
   const checkoutPending = useRef(false)
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   const [multiSelect, setMultiSelect] = useState(false)
+  const [highlightMine, setHighlightMine] = useState(() => {
+    try { return window.localStorage.getItem(HIGHLIGHT_MINE_PREFERENCE) === '1' } catch { return false }
+  })
+  const [graphIdentity, setGraphIdentity] = useState<{ repoId: string; email: string | null; failed?: boolean } | null>(null)
+  const graphUser = graphIdentity?.repoId === repoId ? graphIdentity : null
+  const userEmail = graphUser?.email ?? null
+  const graphHasMyCommits = useMemo(() => {
+    const email = userEmail?.toLowerCase()
+    return Boolean(email && graph.commits.some((commit) => commit.author.email.toLowerCase() === email))
+  }, [graph.commits, userEmail])
+  useEffect(() => {
+    if (view !== 'graph' || !repoId) return
+    let cancelled = false
+    void commitConfig(repoId)
+      .then((config) => { if (!cancelled) setGraphIdentity({ repoId, email: config.email?.trim() || null }) })
+      .catch(() => { if (!cancelled) setGraphIdentity({ repoId, email: null, failed: true }) })
+    return () => { cancelled = true }
+  }, [view, repoId])
+  const toggleHighlightMine = (next: boolean) => {
+    setHighlightMine(next)
+    try { window.localStorage.setItem(HIGHLIGHT_MINE_PREFERENCE, next ? '1' : '0') } catch { /* per-session only */ }
+  }
   const [picked, setPicked] = useState<string[]>([])
   /** Graph row that started a shift-click range, until a plain click moves it. */
   const rangeAnchor = useRef<string | undefined>(undefined)
@@ -681,12 +687,17 @@ export function Workbench({
   const [branchName, setBranchName] = useState('')
   /** Branch awaiting its first push, which also records the upstream. */
   const [publishTarget, setPublishTarget] = useState<PublishTarget | null>(null)
+  const [hardResetTarget, setHardResetTarget] = useState<{ repoId: string; branch: string; revision: string } | null>(null)
   const [remoteCheckout, setRemoteCheckout] = useState<RemoteCheckoutRequest | null>(null)
   const [mergeRemoteRequest, setMergeRemoteRequest] = useState<MergeRemoteRequest | null>(null)
   const [refMenu, setRefMenu] = useState<RefMenuState | null>(null)
   const [pendingTagDelete, setPendingTagDelete] = useState<RefEntry | null>(null)
   const [pendingDelete, setPendingDelete] = useState<RefEntry | null>(null)
   /** Stash entry awaiting an irreversible drop confirmation. */
+  const [stashName, setStashName] = useState<{ sha: string; value: string } | null>(null)
+  const [stashFile, setStashFile] = useState<{
+    sha: string; path: string; collision: boolean; fingerprint: string | null
+  } | null>(null)
   const [pendingStashDrop, setPendingStashDrop] = useState<{ selector: string; sha: string } | null>(null)
   const [dropMenu, setDropMenu] = useState<DropMenuState | null>(null)
   const [pendingRebase, setPendingRebase] = useState<PendingRebase | null>(null)
@@ -765,9 +776,13 @@ export function Workbench({
       setRefs(null)
       return
     }
-    void refsGet(repoId)
-      .then((result) => setRefs(result.data))
+    let cancelled = false
+    void refsGet(repoId, generation)
+      .then((result) => {
+        if (!cancelled) setRefs(result.data)
+      })
       .catch(() => undefined)
+    return () => { cancelled = true }
   }, [repoId, generation])
 
   useEffect(() => {
@@ -1085,6 +1100,13 @@ export function Workbench({
    * and never while another operation owns the index.
    */
   const headSha = refs?.head?.oid
+  /** Select and scroll to the checked-out commit, like a click on its branch. */
+  const goToHead = () => {
+    if (!headSha || !onNavigate('graph')) return
+    setHistoryTool(null); setSelected(headSha); setReveal((previous) => ({ sha: headSha, serial: (previous?.serial ?? 0) + 1 })); setWorktreeSelected(false)
+    setComparison(null); setComparePath(null); setLocalDiff(null)
+    if (!graph.commits.some((commit) => commit.sha === headSha)) setRevision(headSha)
+  }
   const amendBlocked =
     Boolean(repo?.state.operation) || Boolean(repo?.state.conflicts.files.length)
   const canAmend = (sha: string) =>
@@ -1100,7 +1122,6 @@ export function Workbench({
     if (view === 'diff') {
       onOpenDiff({ target: 'commit', base: sha, path: diffRequest?.path })
     }
-    setActionNotice(t('workbench.notice.amended', { sha: sha.slice(0, 10) }))
     onMutated()
   }
 
@@ -1172,24 +1193,62 @@ export function Workbench({
     })()
   }
 
-  const confirmPublish = (choice: PublishChoice) => {
+  const publishCommitted = async (sha: string) => {
+    const head = repo?.state.head
+    const localBranch = head?.kind === 'branch' ? head.name : head?.kind === 'unborn' ? head.branch : undefined
+    if (!repoId || !localBranch) return
+    const [remote, ...upstreamParts] = head?.kind === 'branch' ? head.upstream?.split('/') ?? [] : []
+    const branch = upstreamParts.join('/')
+    if (!remote || !branch) {
+      const remotes = refs?.remotes ?? []
+      const target = remotes.includes('origin') ? 'origin' : remotes[0]
+      if (target) setPublishTarget({ branch: localBranch, remote: target, remotes, setUpstream: true })
+      return
+    }
+
+    const push = async (): Promise<void> => {
+      setActionError(null)
+      try {
+        await syncPush({ repoId, remote, branch, source: sha })
+        setActionNotice(t('workbench.notice.branchPushed', { branch, remote }))
+        onMutated()
+      } catch (cause) {
+        if (isPushRejection(cause)) {
+          onPushRejected({ repoId, remote, branch, sourceBranch: localBranch })
+        } else {
+          const error = presentError(cause)
+          setActionError({
+            ...error,
+            message: t('commit.panel.pushAfterFailed', { sha: sha.slice(0, 12), message: error.message }),
+            action: { label: t('commit.panel.retryPush'), run: () => { void push() } },
+          })
+        }
+      }
+    }
+    await push()
+  }
+
+  const confirmPublish = async (choice: PublishChoice) => {
     const target = publishTarget
-    setPublishTarget(null)
     if (!repoId || !target) return
-    void runAction(
+    const branch = target.destinationBranch ?? target.branch
+    const source = branch === target.branch ? undefined : target.branch
+    await runAction(
       t('workbench.notice.branchPushed', {
-        branch: target.branch,
+        branch,
         remote: choice.remote,
       }),
       () =>
         syncPush({
           repoId,
           remote: choice.remote,
-          branch: target.branch,
+          branch,
+          source,
           setUpstream: choice.setUpstream,
         }),
-      { repoId, remote: choice.remote, branch: target.branch },
+      { repoId, remote: choice.remote, branch, sourceBranch: source },
     )
+    setPublishTarget((current) => current === target ? null : current)
   }
 
   const previousBranchRequest = useRef(branchRequest)
@@ -1201,6 +1260,14 @@ export function Workbench({
       startBranchCreate()
     }
   }, [branchRequest, startBranchCreate, view])
+
+  const previousHeadRequest = useRef(headRequest)
+  useEffect(() => {
+    if (previousHeadRequest.current === headRequest) return
+    previousHeadRequest.current = headRequest
+    if (headRequest === 0) return
+    goToHead()
+  })
 
   const previousFindRequest = useRef(findRequest)
   useEffect(() => {
@@ -1323,12 +1390,27 @@ export function Workbench({
 
   const openRefMenu = (entry: RefEntry, x: number, y: number) => {
     setRemoteMenu(null)
-    setRefMenu({ entry, x, y, renaming: false, name: entry.name })
+    const menu: RefMenuState = { entry, x, y, renaming: false, name: entry.name, fastForward: false }
+    setRefMenu(menu)
+    const active = refs?.entries.find((ref) => ref.kind === 'branch' && ref.isHead)
+    if (!repoId || !active || entry.isHead || entry.symref
+      || (entry.kind !== 'branch' && entry.kind !== 'remoteBranch')) return
+    void branchIntegrationPreview({
+      repoId,
+      source: integrationRevision(entry),
+      target: integrationRevision(active),
+      mode: 'merge',
+    }).then((preview) => {
+      if (preview.applicable && preview.fastForward) {
+        setRefMenu((current) => current === menu ? { ...menu, fastForward: true } : current)
+      }
+    }).catch(() => undefined)
   }
 
-  const pushBranchTo = (entry: RefEntry, remote: string, exists: boolean) => {
+  const pushBranchTo = (entry: RefEntry, remote: string, exists: boolean, branch = entry.name) => {
     if (!repoId) return
     setRefMenu(null)
+    setDropMenu(null)
     // A remote that does not have the branch yet needs an explicit publish.
     // Tracking changes only when the checkbox says so, so a second remote
     // does not replace the upstream the branch already follows.
@@ -1342,20 +1424,24 @@ export function Workbench({
       })
       return
     }
-    void confirmPush({ repoId, remote, branch: entry.name }).then((confirmed) => {
+    const source = branch === entry.name ? undefined : entry.name
+    void confirmPush({ repoId, remote, branch, source }).then((confirmed) => {
       if (!confirmed) return
       void runAction(
-        t('workbench.notice.branchPushed', { branch: entry.name, remote }),
-        () => syncPush({ repoId, remote, branch: entry.name, setUpstream: false }),
-        { repoId, remote, branch: entry.name },
+        t('workbench.notice.branchPushed', { branch, remote }),
+        () => syncPush({ repoId, remote, branch, source, setUpstream: false }),
+        { repoId, remote, branch, sourceBranch: source },
       )
     })
   }
 
-  const applyUpstream = (branch: RefEntry, upstream: string) => {
+  const applyUpstream = (branch: RefEntry, upstream?: string) => {
     if (!repoId) return
     setRefMenu(null)
-    void runAction(t('workbench.notice.upstreamSet', { branch: branch.name, upstream }), () =>
+    const notice = upstream
+      ? t('workbench.notice.upstreamSet', { branch: branch.name, upstream: upstream.replace(/^refs\/remotes\//, '') })
+      : t('workbench.notice.upstreamUnset', { branch: branch.name })
+    void runAction(notice, () =>
       branchUpstream({ repoId, branch: branch.name, upstream }),
     )
   }
@@ -1410,7 +1496,7 @@ export function Workbench({
     }
   }
 
-  /** Run the integration and report its outcome; `true` on success. */
+  /** Report whether integration completed or paused on a conflict. */
   const applyIntegration = async (
     source: RefEntry,
     target: RefEntry,
@@ -1428,10 +1514,12 @@ export function Workbench({
         target: integrationRevision(target),
         mode,
         fastForward,
+        expected: { sourceSha: preview.sourceSha, targetSha: preview.targetSha },
         confirmation: { acknowledged: true },
       })
-      if (result.data.outcome.conflicted) openHistoryTool('conflicts')
       const stash = result.data.autoStash
+      const conflicted = result.data.outcome.conflicted || Boolean(stash?.conflicts.length)
+      if (conflicted) openHistoryTool('conflicts')
       const stashNote = stash
         ? stash.popped
           ? t('workbench.notice.localChangesRestored')
@@ -1453,7 +1541,7 @@ export function Workbench({
               : t('workbench.notice.mergeCommitNote')
           : ''
       setActionNotice(
-        (result.data.outcome.conflicted
+        (conflicted
           ? t('workbench.notice.conflictDuringIntegration', {
               operation:
                 mode === 'merge'
@@ -1470,8 +1558,9 @@ export function Workbench({
             })) + stashNote,
       )
       onMutated()
-      return true
+      return conflicted ? 'paused' : 'complete'
     } catch (cause) {
+      if (mode === 'rebase' && errorCode(cause) === 'history.preview_outdated') setPendingRebase(null)
       setActionError(presentError(cause))
       return false
     } finally {
@@ -1490,10 +1579,15 @@ export function Workbench({
     fastForward: MergeFastForward = 'auto',
   ) => {
     setDropMenu(null)
+    setRefMenu(null)
     setActionError(null)
     setActionNotice(null)
     const preview = await previewIntegration(source, target, 'merge')
     if (!preview) return false
+    if (fastForward === 'only' && !preview.fastForward) {
+      setActionError(t('workbench.error.fastForwardUnavailable'))
+      return false
+    }
     return applyIntegration(source, target, 'merge', fastForward, preview)
   }
 
@@ -1515,8 +1609,11 @@ export function Workbench({
     }
   }
 
-  const offerPush = (branch: string, remote: string) => {
-    setPublishTarget({ branch, remote, remotes: [remote], setUpstream: false })
+  const offerPush = (branch: string, target: RefEntry) => {
+    const remote = target.remote ?? target.name.split('/')[0]
+    const destinationBranch = remoteTrackingBranchName(target)
+    if (!remote || !destinationBranch) return
+    setPublishTarget({ branch, destinationBranch, remote, remotes: [remote], setUpstream: false })
   }
 
   /**
@@ -1537,7 +1634,7 @@ export function Workbench({
         return
       }
       const ok = await requestMerge(source, tracking, 'never')
-      if (ok && remote.remote) offerPush(tracking.name, remote.remote)
+      if (ok === 'complete') offerPush(tracking.name, remote)
       return
     }
     const remoteName = remote.remote ?? remote.name.split('/')[0] ?? ''
@@ -1579,7 +1676,7 @@ export function Workbench({
       }
       setMergeRemoteRequest(null)
       const ok = await requestMerge(pending.source, target, 'never')
-      if (ok && pending.remote.remote) offerPush(localName, pending.remote.remote)
+      if (ok === 'complete') offerPush(localName, pending.remote)
     } catch (cause) {
       setActionError(errorMessage(cause))
       setMergeRemoteRequest(null)
@@ -1603,6 +1700,8 @@ export function Workbench({
         <div className={styles.content}>
           <ProfilesPanel
             repoId={repoId}
+            repositories={settingsRepositories}
+            onSelectRepository={onSelectSettingsRepository}
             connected={gitlabConnected}
             theme={theme}
             onThemeChange={onThemeChange}
@@ -1615,8 +1714,9 @@ export function Workbench({
             splashError={splashError}
             onSplashChange={onSplashChange}
             onMutated={onMutated}
-            onOpenGitlab={() => onNavigate('gitlab')}
-            onOpenGithub={() => onNavigate('github')}
+            onOpenGitlab={() => onOpenForgeConnection('gitlab')}
+            onOpenGithub={() => onOpenForgeConnection('github')}
+            onOpenConflicts={() => onNavigate('conflicts')}
             shortcuts={shortcuts}
             shortcutConflict={shortcutConflict}
             onShortcutsChange={onShortcutsChange}
@@ -1629,16 +1729,20 @@ export function Workbench({
     if (toolView === 'recovery') {
       return (
         <div className={styles.content}>
-          <RecoveryPanel onOpenRepo={onOpenRepo} />
+          <RecoveryPanel repoId={repoId ?? undefined} onOpenRepo={onOpenRepo} />
         </div>
       )
     }
 
     if (toolView === 'gitlab' || toolView === 'github' || toolView === 'azure' || toolView === 'integrations') {
+      const provider = toolView === 'integrations' ? 'gitlab' : toolView
       return (
         <div className={styles.content}>
           <IntegrationsPanel
-            provider={toolView === 'github' ? 'github' : toolView === 'azure' ? 'azure' : 'gitlab'}
+            provider={provider}
+            section={integrationSection}
+            onSection={onIntegrationSection}
+            scope={{ repositories: settingsRepositories, onSelectRepository: (id) => onSelectIntegrationRepository(id, provider) }}
             repoId={repoId}
             generation={generation}
             onLinked={onMutated}
@@ -1718,6 +1822,7 @@ export function Workbench({
           state={repo.state}
           onMutated={onMutated}
           onDirtyChange={setToolDirty}
+          inspector={conflictDock}
         />
       )
     }
@@ -1803,18 +1908,7 @@ export function Workbench({
             repoId={repoId}
             generation={generation}
             connected={toolView === 'prs' ? githubConnected : gitlabConnected}
-            onCheckout={(branch: string) =>
-              void confirmCheckout(repoId, {
-                title: t('workbench.operationPreview.title.checkout', { target: branch }),
-                confirmLabel: t('workbench.operationPreview.action.checkout'),
-                operation: { kind: 'checkout', name: branch },
-              }).then((confirmed) => {
-                if (!confirmed) return
-                void runAction(t('workbench.notice.checkout', { branch }), () =>
-                  branchCheckout({ repoId, name: branch }),
-                )
-              })
-            }
+            onRepositoryChanged={onMutated}
           />
         </div>
       )
@@ -1921,16 +2015,19 @@ export function Workbench({
       branch={repo.state.head?.kind === 'branch' ? repo.state.head.name : null}
       onClose={() => setAmendTarget(null)}
       onAmended={handleAmended}
+      onUndo={onUndo}
     />
   ) : null
 
   const tool = renderTool()
-  const toolLabel = navigationItems.find((item) => item.id === view)?.labelKey
+  const forgeView = ['gitlab', 'github', 'azure', 'integrations'].includes(view)
+  const toolLabel = forgeView ? 'nav.integrations' : navigationItems.find((item) => item.id === view)?.labelKey
   // Application pages are not about this repository: its references and
   // actions stay out of the way while they are open.
   const appPage = APP_PAGES.includes(view)
   const centerTool = ['diff', 'conflicts', 'rebase', 'fileHistory', 'profiles', 'workspaces', 'gitlab', 'github', 'azure', 'integrations', 'recovery', 'terminal', ...EXPLORER_CENTER_VIEWS].includes(view) ? tool : null
   const centerActive = Boolean(previewDiff || centerTool || historyTool)
+  const conflictActive = view === 'conflicts' || (!centerTool && historyTool === 'conflicts')
   const navigatorTools = Object.fromEntries((['patches', 'sync', 'activity', 'tools'] as ViewId[]).map((id) => [id, renderTool(id)]))
 
   /** References the graph may draw: hidden ones removed, solo respected. */
@@ -2087,8 +2184,9 @@ export function Workbench({
     setLocalDiff(null)
     setComparePath(null)
     if (kind === 'rebase') setRebaseBase(base)
+    setCherrySelection(undefined)
     setHistoryTool(kind)
-    setToolDirty(false)
+    if (historyTool !== kind) setToolDirty(false)
     return true
   }
   openConflictsRef.current = () => { openHistoryTool('conflicts') }
@@ -2109,6 +2207,7 @@ export function Workbench({
   const operationBlocked = Boolean(repo.state.operation || repo.state.conflicts.files.length)
   const rebaseBlocked = operationBlocked || hasChanges || repo.state.head?.kind !== 'branch'
   const graphControls = <div className={styles.graphControls}>
+    <ConflictTargetStatus repoId={repoId} head={refs?.head?.oid} refs={refs?.entries ?? []} />
     <ActionMenu
       label={t('workbench.history.actions')}
       triggerContent={<>{t('workbench.history.gitMenu')}</>}
@@ -2130,6 +2229,10 @@ export function Workbench({
         {repo.state.conflicts.files.length ? ` · ${formatNumber(repo.state.conflicts.files.length)}` : ''}
       </button>
     </ActionMenu>
+        <button type="button" className={styles.headButton} disabled={!headSha}
+          title={t('workbench.graph.goToHeadTitle')} onClick={goToHead}>
+          HEAD
+        </button>
         <select
           value={allRefs ? '__all__' : revision}
           onChange={(event) => {
@@ -2149,7 +2252,15 @@ export function Workbench({
             </option>
           ))}
         </select>
-    <ActionMenu label={t('workbench.graph.optionsLabel')}>
+    <ActionMenu label={t('workbench.graph.optionsLabel')} menuClassName={styles.graphViewMenu}>
+        <label className={styles.viewOption}>
+          <input
+            type="checkbox"
+            checked={layout.graphAuthorVisible}
+            onChange={(event) => onLayoutChange({ graphAuthorVisible: event.target.checked })}
+          />
+          <span>{t('workbench.graph.showAuthor')}</span>
+        </label>
         <label className={styles.viewOption}>
           <input
             type="checkbox"
@@ -2161,17 +2272,34 @@ export function Workbench({
               }
             }}
           />
-          {t('workbench.graph.multiSelect')}
+          <span>
+            {t('workbench.graph.multiSelect')}
+            <small>{t('workbench.graph.multiSelectHint')}</small>
+          </span>
         </label>
-        {layout.graph ? (
-          <button type="button" onClick={() => onLayoutChange({ graph: null })}>
-            {t('workbench.graph.resetColumns')}
-          </button>
-        ) : null}
+        <label className={styles.viewOption}>
+          <input
+            type="checkbox"
+            checked={highlightMine && Boolean(userEmail)}
+            disabled={!userEmail}
+            onChange={(event) => toggleHighlightMine(event.target.checked)}
+          />
+          <span>
+            {t('workbench.graph.highlightMine')}
+            <small>{userEmail
+              ? t(graphHasMyCommits ? 'workbench.graph.highlightMineTitle' : 'workbench.graph.highlightNoMatch', { email: userEmail })
+              : t(!graphUser ? 'common.loading' : graphUser.failed ? 'workbench.graph.identityUnavailable' : 'workbench.graph.identityMissing')}</small>
+          </span>
+        </label>
+        <button type="button" className={styles.resetGraphColumns}
+          disabled={!layout.graph && layout.graphAuthorVisible}
+          onClick={() => onLayoutChange({ graph: null, graphAuthorVisible: true })}>
+          {t('workbench.graph.resetColumns')}
+        </button>
     </ActionMenu>
   </div>
   const toolTitle = historyTool === 'rebase'
-    ? t('workbench.history.rebase')
+    ? t(cherrySelection ? 'ops.rebase.cherryPickStart' : 'workbench.history.rebase')
     : historyTool === 'stash'
       ? t('workbench.history.stash')
       : t('workbench.history.operation')
@@ -2269,6 +2397,44 @@ export function Workbench({
 
   const currentBranch = repo.state.head?.kind === 'branch' ? repo.state.head.name : null
   const currentBranchEntry = branches.find((entry) => entry.isHead) ?? null
+  const historyTargets = (refs?.entries ?? []).filter((entry) =>
+    (entry.kind === 'branch' || entry.kind === 'remoteBranch') && !entry.isHead && !entry.symref)
+  const rangeTarget = historyTargets.find((entry) => entry.fullName === rangeRequest?.target)
+  const prepareRange = () => {
+    const head = refs?.head?.oid
+    if (!head || !currentBranch || picked.length === 0) return
+    const chosen = new Set(picked)
+    const commits = new Map(graph.commits.map((commit) => [commit.sha, commit]))
+    let base = head
+    for (const _ of picked) {
+      const commit = commits.get(base)
+      if (!commit || commit.parents.length !== 1 || !chosen.delete(base)) {
+        setActionError(t('workbench.range.invalid'))
+        return
+      }
+      base = commit.parents[0]
+    }
+    setRangeRequest({ selected: [...picked], head, branch: currentBranch, base, target: historyTargets[0]?.fullName ?? '' })
+  }
+  const squashIntoCurrent = async (entry: RefEntry) => {
+    const head = refs?.head?.oid
+    if (!head || !currentBranch || rebaseBlocked) return
+    setActionError(null)
+    try {
+      const { data } = await historySquashMerge({
+        repoId, head, branch: currentBranch, otherRef: entry.fullName, otherSha: entry.targetOid,
+      })
+      onMutated()
+      if (data.conflicted) {
+        openHistoryTool('conflicts')
+      } else {
+        openWorktree()
+        setActionNotice(t('workbench.squashMerge.prepared'))
+      }
+    } catch (cause) {
+      setActionError(presentError(cause))
+    }
+  }
 
   /** Local and remote branches pointing at a commit, for the checkout panel. */
   const refsAtCommit = (sha: string) =>
@@ -2352,6 +2518,13 @@ export function Workbench({
       () => historyReset({ repoId, revision: sha, mode }),
       )
     })
+  }
+
+  const reviewHardReset = (revision: string) => {
+    if (!repoId || !currentBranch) return
+    closeMenu()
+    setRefMenu(null)
+    setHardResetTarget({ repoId, branch: currentBranch, revision })
   }
 
   const togglePin = (entry: RefEntry) => {
@@ -2510,28 +2683,22 @@ export function Workbench({
             <button
               type="button"
               className={shared.primary}
-              disabled={picked.length === 0}
+              disabled={picked.length === 0 || rebaseBlocked}
               onClick={() => {
-                const shas = [...picked]
+                const sha = refs?.head?.oid
+                if (!sha || !discardDockDraft()) return
+                const commits = graph.commits.filter((commit) => picked.includes(commit.sha)).reverse()
+                if (commits.length !== picked.length || !openHistoryTool('rebase', sha)) return
+                setCherrySelection(commits)
                 setPicked([])
-                void confirmOperation({
-                  title: plural(
-                    'workbench.operationPreview.title.cherryPick.one',
-                    'workbench.operationPreview.title.cherryPick.other',
-                    shas.length,
-                    { count: shas.length },
-                  ),
-                  confirmLabel: t('workbench.operationPreview.action.cherryPick'),
-                  operation: { kind: 'cherryPick', shas },
-                }).then((confirmed) => {
-                  if (!confirmed) return
-                  void runAction(t('workbench.notice.cherryPickDone'), () =>
-                    historyCherryPick(repoId, shas),
-                  )
-                })
               }}
             >
               {t('workbench.action.cherryPick')}
+            </button>
+            <button type="button" className={shared.secondary}
+              disabled={rebaseBlocked || historyTargets.length === 0}
+              onClick={prepareRange}>
+              {t('workbench.range.action')}
             </button>
             <button
               type="button"
@@ -2687,11 +2854,13 @@ export function Workbench({
             worktreeRow={worktreeRow}
             headerTools={graphControls}
             columnWidths={layout.graph}
+            authorVisible={layout.graphAuthorVisible}
             onColumnWidthsChange={(graph) => onLayoutChange({ graph })}
             commits={graph.commits}
             rows={graph.rows}
             selected={selected}
             reveal={reveal}
+            highlightAuthor={highlightMine && graphHasMyCommits ? userEmail : null}
             findHits={findOpen && findQuery.trim() ? findHitSet : undefined}
             mrBadges={badges}
             refEntries={visibleRefs}
@@ -2771,8 +2940,15 @@ export function Workbench({
           </div>
           {centerActive ? <div className={styles.centralEditor} data-central-editor={view}>
             <div className={styles.previewHeading}>
-              <span>{centerTool && toolLabel ? <><ViewIcon view={view} size={14} /> {t(toolLabel)}</> : historyTool ? toolTitle : t('workbench.preview.ariaLabel')}</span>
+              <span>{centerTool && toolLabel ? <><ViewIcon view={forgeView ? 'integrations' : view} size={14} /> {t(toolLabel)}</> : historyTool ? toolTitle : t('workbench.preview.ariaLabel')}</span>
               <code>{previewDiff?.path}</code>
+              {conflictActive ? (
+                <button ref={conflictFilesButton} type="button" className={styles.historyMenu}
+                  aria-expanded={conflictDockOpen} aria-controls="conflict-files"
+                  onClick={() => setConflictDockOpen((open) => !open)}>
+                  {t('common.files')}
+                </button>
+              ) : null}
               <button type="button" aria-label={t(previewDiff ? 'workbench.preview.closeAriaLabel' : 'workbench.workspace.closeTool')}
                 data-central-close data-frame="icon" data-kind="close" onClick={() => {
                   if (centerTool) onNavigate('graph')
@@ -2782,11 +2958,11 @@ export function Workbench({
             </div>
             <div className={styles.toolBody}>
               {centerTool ?? (historyTool === 'rebase' ? <RebasePanel key={rebaseBase} repoId={repoId} generation={generation}
-                state={repo.state} initialUpstream={rebaseBase} onMutated={onMutated} onDirtyChange={setToolDirty}
+                state={repo.state} initialUpstream={rebaseBase} currentHeadSha={refs?.head?.oid} selectedCommits={cherrySelection} onMutated={onMutated} onDirtyChange={setToolDirty}
                 onAmendHead={(sha) => setAmendTarget({ sha, subject: '' })}
                 onNavigateConflicts={() => openHistoryTool('conflicts')} /> :
               historyTool === 'conflicts' ? <ConflictsPanel repoId={repoId} generation={generation} state={repo.state}
-                onMutated={onMutated} onDirtyChange={setToolDirty} /> : previewDiff ? <div className={styles.diffPreview}
+                onMutated={onMutated} onDirtyChange={setToolDirty} inspector={conflictDock} /> : previewDiff ? <div className={styles.diffPreview}
                   aria-label={t('workbench.preview.ariaLabel')} aria-busy={diffLoading}>
                 {diffError ? <div className={styles.error} role="alert">{diffError}</div> : null}
                 {diffLoading && !report ? <div className={styles.placeholder}>{t('workbench.preview.loading')}</div> : report ?
@@ -2801,7 +2977,42 @@ export function Workbench({
             </div>
           </div> : null}
         </div>
-        {!['gitlab', 'github', 'integrations', 'workspaces', 'profiles', 'recovery'].includes(view) && (comparison || selected || showWorktree) ? (
+        {conflictActive ? (
+          <div className={styles.inspectorDock} hidden={!conflictDockOpen}>
+            <Resizer
+              className={styles.inspectorResizer}
+              label={t('workbench.inspector.resizeLabel')}
+              side="left"
+              value={layout.inspector}
+              min={INSPECTOR_MIN}
+              max={inspectorMax}
+              onChange={(inspector) => onLayoutChange({ inspector })}
+              onReset={() => onLayoutChange({ inspector: defaultInspectorWidth() })}
+            />
+            <aside id="conflict-files" className={`${styles.worktreePanel} ${styles.conflictInspector}`}
+              aria-label={t('ops.conflicts.filesHeader')}
+              onKeyDown={(event) => {
+                if (event.key !== 'Escape') return
+                event.preventDefault()
+                setConflictDockOpen(false)
+                conflictFilesButton.current?.focus()
+              }}>
+              <div className={styles.worktreeHeading}>
+                <strong>{t('common.files')}</strong>
+                <span>{repo.state.head?.kind === 'branch' ? repo.state.head.name : 'HEAD'}</span>
+                <button type="button" data-frame="icon" data-kind="close"
+                  aria-label={t('workbench.inspector.closeWorktreeAriaLabel')}
+                  onClick={() => {
+                    setConflictDockOpen(false)
+                    conflictFilesButton.current?.focus()
+                  }}>
+                  <ToolbarIcon name="x" size={14} />
+                </button>
+              </div>
+              <div ref={setConflictDock} className={styles.conflictInspectorBody} />
+            </aside>
+          </div>
+        ) : !appPage && (comparison || selected || showWorktree) ? (
           <div className={styles.inspectorDock}>
             <Resizer
               className={styles.inspectorResizer}
@@ -2841,6 +3052,11 @@ export function Workbench({
                   ? (diffRequest.focusPath ?? diffRequest.path)
                   : undefined
               }
+              onRestoreStashFile={(sha, path) => {
+                void stashFilePreview(repoId, sha, path)
+                  .then((preview) => setStashFile({ ...preview, sha }))
+                  .catch((cause) => setActionError(presentError(cause)))
+              }}
               onShowDiff={(sha, path) =>
                 onOpenDiff(
                   path
@@ -2851,15 +3067,20 @@ export function Workbench({
             /> : showWorktree ? <aside className={styles.worktreePanel} aria-label={t('workbench.inspector.worktreeAriaLabel')}>
               <div className={styles.worktreeHeading}><strong>{t('common.files')}</strong><span>{repo.state.head?.kind === 'branch' ? repo.state.head.name : 'HEAD'}</span><button type="button" data-frame="icon" data-kind="close" aria-label={t('workbench.inspector.closeWorktreeAriaLabel')} onClick={() => { setWorktreeSelected(false); setLocalDiff(null) }}><ToolbarIcon name="x" size={14} /></button></div>
               <RepoStatus repoId={repoId} generation={generation} locks={repo.locks}
-                selectedPath={localDiff?.path} onSelectDiff={setLocalDiff} onMutated={onMutated}
+                selectedPath={localDiff?.path} selectedStaged={localDiff?.target === 'index'} onSelectDiff={setLocalDiff} onMutated={onMutated}
                 onNavigate={(target) => {
                   if (target === 'conflicts' || target === 'stash') openHistoryTool(target)
                   else if (target === 'commit') openWorktree()
                   else onNavigate(target)
                 }}
                 onEditFile={(path) => setLocalDiff({ target: 'worktree', path, edit: true })}
-                onShowHistory={(path) => { setFilePath(path); onNavigate('fileHistory') }} />
-              <CommitPanel compact repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo} undoTop={undoTop} />
+                onShowHistory={(path) => { setFilePath(path); onNavigate('fileHistory') }}
+                commitSection={{ title: t('commit.panel.title'), content: <CommitPanel compact embedded repoId={repoId} generation={generation} onMutated={onMutated} onUndo={onUndo}
+                pushDestination={repo.state.head?.kind === 'branch' ? repo.state.head.upstream : undefined}
+                onPublish={(repo.state.head?.kind === 'branch' && (repo.state.head.upstream || refs?.remotes.length)
+                  || repo.state.head?.kind === 'unborn' && repo.state.head.branch && refs?.remotes.length)
+                  ? publishCommitted : undefined}
+                onCommitted={() => { setLocalDiff(null); setComparePath(null) }} /> }} />
             </aside> : null}
           </div>
         ) : null}
@@ -2885,6 +3106,10 @@ export function Workbench({
                       stashPop(repoId, selector),
                     )
                   })
+                })}
+                {action('stash-rename', 'stash', t('workbench.stashName.title'), () => {
+                  setStashName({ sha: contextMenu.commit.sha, value: contextMenu.commit.subject })
+                  closeMenu()
                 })}
                 {separator('stash-copy')}
                 {action('copy-sha', 'patches', t('workbench.menu.copySha'), () => {
@@ -2958,16 +3183,9 @@ export function Workbench({
             {action('cherry-pick', 'commit', t('workbench.menu.cherryPickCommit'), () => {
               const sha = contextMenu.commit.sha
               closeMenu()
-              void confirmOperation({
-                title: t('workbench.operationPreview.title.cherryPick.one', { count: 1 }),
-                confirmLabel: t('workbench.operationPreview.action.cherryPick'),
-                operation: { kind: 'cherryPick', shas: [sha] },
-              }).then((confirmed) => {
-                if (!confirmed) return
-                void runAction(t('workbench.notice.cherryPickDone'), () =>
-                  historyCherryPick(repoId, [sha]),
-                )
-              })
+              void runAction(t('workbench.notice.cherryPickDone'), () =>
+                historyCherryPick(repoId, [sha]),
+              )
             })}
             {currentBranch
               ? submenu(
@@ -2987,6 +3205,8 @@ export function Workbench({
                       t('workbench.menu.resetMixed'),
                       () => resetCurrentTo(contextMenu.commit.sha, 'mixed'),
                     )}
+                    {action('reset-hard', 'recovery', t('workbench.hardReset.menu'),
+                      () => reviewHardReset(contextMenu.commit.sha))}
                     <p className={styles.contextHint}>
                       {t('workbench.menu.resetHint', { branch: currentBranch })}
                     </p>
@@ -3084,6 +3304,17 @@ export function Workbench({
           onClose={() => setDropMenu(null)}
         >
           <div className={styles.contextActions}>
+            {dropMenu.source.kind === 'branch' && dropMenu.target.kind === 'remoteBranch' && !dropMenu.target.symref && (
+              <button type="button" className={styles.contextAction} role="menuitem"
+                onClick={() => {
+                  const { source, target } = dropMenu
+                  const remote = target.remote ?? target.name.split('/')[0]
+                  const branch = remoteTrackingBranchName(target)
+                  if (remote && branch) pushBranchTo(source, remote, true, branch)
+                }}>
+                <ViewIcon view="sync" /><span>{t('workbench.refMenu.pushTo', { target: dropMenu.target.name })}</span>
+              </button>
+            )}
             {dropMenu.fastForward && dropMenu.target.kind === 'branch' ? (
               <button
                 type="button"
@@ -3309,25 +3540,11 @@ export function Workbench({
                   ? action('pull', 'sync', t('workbench.refMenu.pullFastForwardOnly'), () => {
                       const entry = refMenu.entry
                       setRefMenu(null)
-                      const remote = pushTarget(entry).remote
-                      void confirmOperation({
-                        title: t('workbench.operationPreview.title.pull', {
-                          branch: entry.name,
-                          remote,
-                        }),
-                        confirmLabel: t('workbench.operationPreview.action.pull'),
-                        operation: { kind: 'pull', remote, branch: entry.name },
-                      }).then((confirmed) => {
-                        if (!confirmed) return
-                        void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), () =>
-                          syncPull({
-                            repoId,
-                            remote,
-                            branch: entry.name,
-                            strategy: 'ffOnly',
-                          }),
-                        )
-                      })
+                      const tracked = upstreamTarget(entry)
+                      const remote = tracked?.remote ?? pushTarget(entry).remote
+                      void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), () =>
+                        syncPull({ repoId, remote, branch: tracked?.branch ?? entry.name, strategy: 'ffOnly', expectedLocalBranch: entry.name }),
+                      )
                     })
                   : null}
                 {(() => {
@@ -3343,7 +3560,7 @@ export function Workbench({
                     ? destinations
                     : [{
                         remote: fallback.remote,
-                        branch: entry.name,
+                        branch: fallback.branch,
                         target: fallback.target,
                         tracking: false,
                       }]
@@ -3361,6 +3578,7 @@ export function Workbench({
                       entry,
                       destination.remote,
                       Boolean(destination.existing) || destination.tracking,
+                      destination.branch,
                     )
                   if (items.length === 1) {
                     return action('push', 'sync', labelFor(items[0]!), () => run(items[0]!))
@@ -3386,24 +3604,26 @@ export function Workbench({
                     ? t('workbench.refMenu.upstream', { upstream: refMenu.entry.upstream })
                     : t('workbench.refMenu.setUpstream'),
                   (() => {
-                    const remotes = upstreamChoices(refs?.entries ?? [], refMenu.entry.name)
-                    if (remotes.length === 0) {
-                      return action(
-                        'upstream-empty',
-                        'remotes',
-                        t('workbench.refMenu.noRemoteBranches'),
-                        () => undefined,
-                        { disabled: true },
-                      )
-                    }
-                    return remotes.map((remoteBranch) =>
-                      action(
-                        `upstream-${remoteBranch.fullName}`,
-                        'remotes',
-                        `${remoteBranch.name}${isCurrentUpstream(refMenu.entry.upstream, remoteBranch) ? t('workbench.refMenu.currentSuffix') : ''}`,
-                        () => applyUpstream(refMenu.entry, remoteBranch.name),
-                      ),
-                    )
+                    const remotes = upstreamChoices(refs?.entries ?? [], refMenu.entry.name, refMenu.entry.upstream)
+                    return <>
+                      {remotes.length === 0 && action(
+                        'upstream-empty', 'remotes', t('workbench.refMenu.noRemoteBranches'),
+                        () => undefined, { disabled: true },
+                      )}
+                      {remotes.map((remoteBranch) =>
+                        action(
+                          `upstream-${remoteBranch.fullName}`,
+                          'remotes',
+                          `${remoteBranch.name}${isCurrentUpstream(refMenu.entry.upstream, remoteBranch) ? t('workbench.refMenu.currentSuffix') : ''}`,
+                          () => applyUpstream(refMenu.entry, remoteBranch.fullName),
+                          { disabled: isCurrentUpstream(refMenu.entry.upstream, remoteBranch) },
+                        ),
+                      )}
+                      {refMenu.entry.upstream && action(
+                        'upstream-unset', 'remotes', t('workbench.refMenu.unsetUpstream'),
+                        () => applyUpstream(refMenu.entry),
+                      )}
+                    </>
                   })(),
                 )}
               </>
@@ -3413,37 +3633,24 @@ export function Workbench({
             currentBranchEntry ? (
               <>
                 {separator('integrate')}
-                {action(
+                {action('squash-into-current', 'mrs', t('workbench.squashMerge.title', {
+                  source: refMenu.entry.name, target: currentBranchEntry.name,
+                }), () => {
+                  const entry = refMenu.entry
+                  setRefMenu(null)
+                  void squashIntoCurrent(entry)
+                }, { disabled: rebaseBlocked })}
+                {refMenu.fastForward && action(
                   'fast-forward',
                   'sync',
-                  t('workbench.drop.advance', { target: refMenu.entry.name, source: currentBranchEntry.name }),
-                  () => {
-                    const entry = refMenu.entry
-                    setRefMenu(null)
-                    void requestMerge(currentBranchEntry, entry, 'only')
-                  },
-                  {
-                    title: t('workbench.drop.advanceTitle', {
-                      target: refMenu.entry.name,
-                      source: currentBranchEntry.name,
-                    }),
-                  },
+                  t('workbench.drop.advance', { target: currentBranchEntry.name, source: refMenu.entry.name }),
+                  () => void requestMerge(refMenu.entry, currentBranchEntry, 'only'),
                 )}
                 {action(
                   'merge',
                   'mrs',
-                  t('workbench.drop.merge', { source: currentBranchEntry.name, target: refMenu.entry.name }),
-                  () => {
-                    const entry = refMenu.entry
-                    setRefMenu(null)
-                    void requestMerge(currentBranchEntry, entry, 'never')
-                  },
-                  {
-                    title: t('workbench.drop.mergeTitle', {
-                      source: currentBranchEntry.name,
-                      target: refMenu.entry.name,
-                    }),
-                  },
+                  t('workbench.drop.merge', { source: refMenu.entry.name, target: currentBranchEntry.name }),
+                  () => void requestMerge(refMenu.entry, currentBranchEntry, 'never'),
                 )}
                 {action(
                   'rebase',
@@ -3460,6 +3667,19 @@ export function Workbench({
             {refMenu.entry.kind === 'remoteBranch' && !refMenu.entry.symref && currentBranchEntry ? (
               <>
                 {separator('integrate-remote')}
+                {action('squash-from-remote', 'mrs', t('workbench.squashMerge.title', {
+                  source: refMenu.entry.name, target: currentBranchEntry.name,
+                }), () => {
+                  const entry = refMenu.entry
+                  setRefMenu(null)
+                  void squashIntoCurrent(entry)
+                }, { disabled: rebaseBlocked })}
+                {refMenu.fastForward && action(
+                  'fast-forward-from-remote',
+                  'sync',
+                  t('workbench.drop.advance', { target: currentBranchEntry.name, source: refMenu.entry.name }),
+                  () => void requestMerge(refMenu.entry, currentBranchEntry, 'only'),
+                )}
                 {action(
                   'merge-from-remote',
                   'mrs',
@@ -3523,16 +3743,9 @@ export function Workbench({
             {action('cherry-pick', 'commit', t('workbench.menu.cherryPickCommit'), () => {
               const sha = refMenu.entry.targetOid
               setRefMenu(null)
-              void confirmOperation({
-                title: t('workbench.operationPreview.title.cherryPick.one', { count: 1 }),
-                confirmLabel: t('workbench.operationPreview.action.cherryPick'),
-                operation: { kind: 'cherryPick', shas: [sha] },
-              }).then((confirmed) => {
-                if (!confirmed) return
-                void runAction(t('workbench.notice.cherryPickDone'), () =>
-                  historyCherryPick(repoId, [sha]),
-                )
-              })
+              void runAction(t('workbench.notice.cherryPickDone'), () =>
+                historyCherryPick(repoId, [sha]),
+              )
             })}
             {currentBranch
               ? submenu(
@@ -3552,6 +3765,8 @@ export function Workbench({
                       t('workbench.menu.resetMixed'),
                       () => resetCurrentTo(refMenu.entry.targetOid, 'mixed'),
                     )}
+                    {action('ref-reset-hard', 'recovery', t('workbench.hardReset.menu'),
+                      () => reviewHardReset(refMenu.entry.targetOid))}
                   </>,
                 )
               : null}
@@ -3780,6 +3995,24 @@ export function Workbench({
         onCancel={() => setPublishTarget(null)}
         onConfirm={confirmPublish}
       />
+      {hardResetTarget && hardResetTarget.repoId === repoId && hardResetTarget.branch === currentBranch && (
+        <HardResetBar
+          key={`${hardResetTarget.repoId}:${hardResetTarget.revision}`}
+          {...hardResetTarget}
+          onCancel={() => setHardResetTarget(null)}
+          onConfirm={(preview) => {
+            setHardResetTarget(null)
+            void runAction(
+              t('workbench.notice.branchReset', {
+                branch: preview.branch,
+                mode: t('workbench.hardReset.mode'),
+                sha: preview.target.slice(0, 10),
+              }),
+              () => historyHardReset(hardResetTarget.repoId, hardResetTarget.revision, preview.token),
+            )
+          }}
+        />
+      )}
       <RemoteCheckoutBar
         request={remoteCheckout}
         busy={checkoutBusy}
@@ -3793,6 +4026,81 @@ export function Workbench({
         busy={integrationBusy}
         onCancel={() => setMergeRemoteRequest(null)}
         onConfirm={(name) => void confirmMergeRemote(name)}
+      />
+      <ConfirmBar
+        open={rangeRequest !== null}
+        title={t('workbench.range.action')}
+        consequence={t('workbench.range.summary', {
+          count: rangeRequest?.selected.length ?? 0,
+          head: rangeRequest?.head.slice(0, 10) ?? '',
+          base: rangeRequest?.base.slice(0, 10) ?? '',
+        })}
+        confirmLabel={t('workbench.range.action')}
+        confirmDisabled={!rangeTarget || rebaseBlocked}
+        onCancel={() => setRangeRequest(null)}
+        onConfirm={() => {
+          if (!rangeRequest || !rangeTarget) return
+          const { selected, base, head, branch } = rangeRequest
+          setRangeRequest(null)
+          setActionError(null)
+          void historyRebaseRange({
+            repoId, selected, base, head, branch,
+            otherRef: rangeTarget.fullName, otherSha: rangeTarget.targetOid,
+          }).then(({ data }) => {
+            setPicked([])
+            onMutated()
+            if (data.conflicted) openHistoryTool('conflicts')
+            else setActionNotice(t('ops.rebase.notice.done'))
+          }).catch((cause) => setActionError(presentError(cause)))
+        }}
+      >
+        <label>
+          {t('workbench.range.target')}
+          <select value={rangeRequest?.target ?? ''} onChange={(event) => {
+            const target = event.target.value
+            setRangeRequest((current) => current ? { ...current, target } : current)
+          }}>
+            {historyTargets.map((entry) => <option key={entry.fullName} value={entry.fullName}>
+              {entry.name} · {entry.targetOid.slice(0, 10)}
+            </option>)}
+          </select>
+        </label>
+      </ConfirmBar>
+      <ConfirmBar
+        open={stashName !== null}
+        title={t('workbench.stashName.title')}
+        consequence={t('workbench.stashName.hint')}
+        confirmLabel={t('common.save')}
+        onCancel={() => setStashName(null)}
+        onConfirm={() => {
+          if (!stashName) return
+          void runAction(t('workbench.stashName.saved'), () =>
+            stashRename(repoId, stashName.sha, stashName.value))
+          setStashName(null)
+        }}
+      >
+        <label>
+          {t('workbench.stashName.label')}
+          <input data-autofocus value={stashName?.value ?? ''} maxLength={160}
+            onChange={(event) => {
+              const value = event.target.value
+              setStashName((current) => current ? { ...current, value } : current)
+            }} />
+        </label>
+      </ConfirmBar>
+      <ConfirmBar
+        open={stashFile !== null}
+        title={t('workbench.stashFile.restore', { path: stashFile?.path ?? '' })}
+        consequence={t(stashFile?.collision ? 'workbench.stashFile.collision' : 'workbench.stashFile.hint')}
+        confirmLabel={t('workbench.stashFile.action')}
+        confirmDisabled={Boolean(stashFile?.collision)}
+        onCancel={() => setStashFile(null)}
+        onConfirm={() => {
+          if (!stashFile || stashFile.collision) return
+          void runAction(t('workbench.stashFile.restored', { path: stashFile.path }), () =>
+            stashRestoreFile(repoId, stashFile.sha, stashFile.path, stashFile.fingerprint))
+          setStashFile(null)
+        }}
       />
       <ConfirmBar
         open={pendingStashDrop !== null}

@@ -6,7 +6,7 @@ import { Button } from './ui/Button'
 type Props = {
   open: boolean
   title: string
-  consequence: string
+  consequence: ReactNode
   irreversible?: boolean
   /**
    * Ask a second time, in the same bar, before running the action. Defaults
@@ -36,7 +36,7 @@ export function ConfirmBar({
   irreversible = false,
   confirmTwice = irreversible,
   confirmLabel,
-  tone = 'danger',
+  tone = irreversible || confirmTwice ? 'danger' : 'primary',
   busy = false,
   confirmDisabled = false,
   children,
@@ -56,7 +56,7 @@ export function ConfirmBar({
 
   const label = confirmLabel ?? t('shell.confirm.defaultLabel')
   const cancel = (
-    <Button type="button" size="sm" onClick={onCancel} disabled={busy} data-autofocus={warning || undefined}>
+    <Button type="button" size="sm" onClick={onCancel} disabled={busy} data-autofocus={warning || tone === 'danger' || undefined}>
       {t('common.cancel')}
     </Button>
   )

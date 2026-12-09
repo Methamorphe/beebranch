@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type UIEvent,
 } from 'react'
 import type { DiffHunk, DiffLine, DiffReport, FileContent, FileDiff, HunkSelection, PathSelection } from '../types/git'
 import { indexDiscard, indexStage, indexUnstage } from '../ipc/commands'
@@ -51,6 +52,8 @@ type Row =
 const LINE_HEIGHT = 24
 const OVERSCAN = 12
 const HIGHLIGHT_LIMIT = 2000
+/** Wrapping needs variable row heights; the virtualised path cannot place them. */
+const WRAP_ROW_LIMIT = 600
 
 const KEYWORDS: Record<string, string[]> = {
   rust: [
@@ -148,6 +151,15 @@ function highlight(content: string, path: string) {
 function hunkHeader(hunk: DiffHunk): string {
   const section = hunk.section ? ` ${hunk.section}` : ''
   return `@@ -${hunk.oldStart},${hunk.oldLines} +${hunk.newStart},${hunk.newLines} @@${section}`
+}
+
+/** Columns occupied by a line, expanding tabs to match `tab-size: 4`. */
+function visualColumns(content: string, tabSize = 4): number {
+  let columns = 0
+  for (let index = 0; index < content.length; index++) {
+    columns += content.charCodeAt(index) === 9 ? tabSize - (columns % tabSize) : 1
+  }
+  return columns
 }
 
 function buildRows(file: FileDiff, mode: Mode): Row[] {
@@ -541,13 +553,39 @@ export function DiffViewer({
   } | null>(null)
   const [commentBody, setCommentBody] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
+  const rightScrollRef = useRef<HTMLDivElement>(null)
+  const leftGutterRef = useRef<HTMLDivElement>(null)
+  const rightGutterRef = useRef<HTMLDivElement>(null)
+  const rowsBoxRef = useRef<HTMLDivElement>(null)
   const filesRef = useRef<HTMLElement>(null)
+  const syncingScroll = useRef(false)
   const activeRef = useRef(active)
   const file = report.files[active]
   const rows = useMemo(
     () => (file ? buildRows(file, mode) : []),
     [file, mode],
   )
+  const wrapAvailable = rows.length <= WRAP_ROW_LIMIT
+  const flowLayout = wrapAvailable && wrap
+  const splitPanes = mode === 'split' && !flowLayout
+  const splitMaxCols = useMemo(() => {
+    if (!splitPanes) {
+      return 0
+    }
+    let maxCols = 0
+    for (const row of rows) {
+      if (row.kind !== 'line') {
+        continue
+      }
+      if (row.left) {
+        maxCols = Math.max(maxCols, visualColumns(row.left.content))
+      }
+      if (row.right) {
+        maxCols = Math.max(maxCols, visualColumns(row.right.content))
+      }
+    }
+    return maxCols
+  }, [rows, splitPanes])
   /** Path at the target side of the diff, or the removed path when deleted. */
   const documentPath = file
     ? file.newPath === '/dev/null'
@@ -656,11 +694,19 @@ export function DiffViewer({
     if (!element) {
       return
     }
-    const observer = new ResizeObserver(() => setViewportHeight(element.clientHeight))
+    const update = () => {
+      setViewportHeight(element.clientHeight)
+      setContentHeight(element.scrollHeight)
+    }
+    const observer = new ResizeObserver(update)
     observer.observe(element)
-    setViewportHeight(element.clientHeight)
+    const rowsBox = rowsBoxRef.current
+    if (rowsBox) {
+      observer.observe(rowsBox)
+    }
+    update()
     return () => observer.disconnect()
-  }, [])
+  }, [active, editingPath, flowLayout, mode, rows.length, wrap])
 
   // ←/→ and ↑/↓ both move between files while a multi-file diff is open.
   useEffect(() => {
@@ -704,7 +750,10 @@ export function DiffViewer({
       setActionNotice(null)
       setPendingDiscard(null)
       setScrollTop(0)
-      scrollRef.current?.scrollTo({ top: 0 })
+      scrollRef.current?.scrollTo({ top: 0, left: 0 })
+      rightScrollRef.current?.scrollTo({ top: 0, left: 0 })
+      leftGutterRef.current?.scrollTo({ top: 0 })
+      rightGutterRef.current?.scrollTo({ top: 0 })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -766,6 +815,24 @@ export function DiffViewer({
     if (!scroll || hunkRows.length === 0) {
       return
     }
+    if (flowLayout) {
+      const hunks = [
+        ...(rowsBoxRef.current ?? scroll).querySelectorAll('[data-kind="hunk"]'),
+      ] as HTMLElement[]
+      const target =
+        direction > 0
+          ? hunks.find((el) => el.offsetTop > scroll.scrollTop + 1)
+          : [...hunks].reverse().find((el) => el.offsetTop < scroll.scrollTop - 1)
+      if (!target) {
+        return
+      }
+      scroll.scrollTop = target.offsetTop
+      if (rightScrollRef.current) {
+        rightScrollRef.current.scrollTop = scroll.scrollTop
+      }
+      setScrollTop(scroll.scrollTop)
+      return
+    }
     const current = Math.round(scroll.scrollTop / LINE_HEIGHT)
     const target =
       direction > 0
@@ -773,6 +840,9 @@ export function DiffViewer({
         : [...hunkRows].reverse().find((index) => index < current)
     if (target !== undefined) {
       scroll.scrollTop = target * LINE_HEIGHT
+      if (rightScrollRef.current) {
+        rightScrollRef.current.scrollTop = scroll.scrollTop
+      }
       setScrollTop(scroll.scrollTop)
     }
   }
@@ -783,12 +853,6 @@ export function DiffViewer({
     Math.ceil((scrollTop + viewportHeight) / LINE_HEIGHT) + OVERSCAN,
   )
   const visible = rows.slice(first, last)
-  /**
-   * Wrapping gives rows a variable height, which the virtualised renderer
-   * cannot place. Large diffs therefore stay virtualised and the toggle says so.
-   */
-  const WRAP_ROW_LIMIT = 600
-  const wrapAvailable = rows.length <= WRAP_ROW_LIMIT
   /** Minimap window, in percent of the scrollable content. */
   const scrollTotal = contentHeight || rows.length * LINE_HEIGHT
   const minimapTop =
@@ -961,7 +1025,7 @@ export function DiffViewer({
     const rowStyle = fixed ? { height: LINE_HEIGHT } : undefined
     if (row.kind === 'hunk') {
       return (
-        <div key={absolute} className={styles.hunk} style={rowStyle}>
+        <div key={absolute} className={styles.hunk} data-kind="hunk" style={rowStyle}>
           {staging ? (
             <label className={shared.checkbox}>
               <input
@@ -1094,6 +1158,160 @@ export function DiffViewer({
     )
   }
 
+  const syncVertical = (top: number) => {
+    const panes = [
+      scrollRef.current,
+      rightScrollRef.current,
+      leftGutterRef.current,
+      rightGutterRef.current,
+    ]
+    for (const pane of panes) {
+      if (pane && pane.scrollTop !== top) {
+        pane.scrollTop = top
+      }
+    }
+  }
+
+  const onSplitCodeScroll = (side: 'left' | 'right') => (event: UIEvent<HTMLDivElement>) => {
+    const from = event.currentTarget
+    setScrollTop(from.scrollTop)
+    setContentHeight(from.scrollHeight)
+    if (syncingScroll.current) {
+      return
+    }
+    syncingScroll.current = true
+    const other = side === 'left' ? rightScrollRef.current : scrollRef.current
+    if (other) {
+      other.scrollTop = from.scrollTop
+      other.scrollLeft = from.scrollLeft
+    }
+    syncVertical(from.scrollTop)
+    syncingScroll.current = false
+  }
+
+  const resetDiffScroll = () => {
+    setScrollTop(0)
+    scrollRef.current?.scrollTo({ top: 0, left: 0 })
+    rightScrollRef.current?.scrollTo({ top: 0, left: 0 })
+    leftGutterRef.current?.scrollTo({ top: 0 })
+    rightGutterRef.current?.scrollTo({ top: 0 })
+  }
+
+  const renderSplitRow = (
+    row: Row,
+    absolute: number,
+    side: 'left' | 'right',
+    part: 'gutter' | 'code',
+  ) => {
+    const rowStyle = { height: LINE_HEIGHT }
+    const key = `${side}-${part}-${absolute}`
+    if (row.kind === 'hunk') {
+      return (
+        <div key={key} className={styles.hunk} data-kind={part === 'code' ? 'hunk' : undefined} style={rowStyle}>
+          {part === 'gutter' && side === 'left' && staging ? (
+            <label className={shared.checkbox}>
+              <input
+                type="checkbox"
+                checked={hunkSelection.includes(row.hunk)}
+                onChange={() => toggleHunk(row.hunk)}
+                aria-label={t('diff.hunk.select', { number: row.hunk + 1 })}
+              />
+            </label>
+          ) : null}
+          {part === 'code' ? row.header : null}
+        </div>
+      )
+    }
+    const line = side === 'left' ? row.left : row.right
+    const tone = line ? TONE_CLASS(row.tone) : styles.emptyLine
+    if (part === 'gutter') {
+      return (
+        <div key={key} className={styles.lineRow} style={rowStyle}>
+          {side === 'left' && staging && row.tone !== 'context' ? (
+            <label className={shared.checkbox}>
+              <input
+                type="checkbox"
+                checked={isLineSelected(row)}
+                onChange={() => toggleLine(row)}
+                aria-label={t('diff.line.select')}
+              />
+            </label>
+          ) : null}
+          <span className={`${styles.line} ${tone}`}>
+            <span className={styles.number}>
+              {(side === 'left' ? line?.oldLineno : line?.newLineno) ?? ''}
+            </span>
+          </span>
+        </div>
+      )
+    }
+    const path = side === 'left' ? file.oldPath : file.newPath
+    const words =
+      row.tone === 'mixed' && row.left && row.right
+        ? wordDiff(row.left.content, row.right.content)
+        : null
+    return (
+      <div key={key} className={styles.lineRow} style={rowStyle}>
+        <span className={`${styles.line} ${tone}`}>
+          <span className={styles.code} title={line?.content}>
+            {line
+              ? words
+                ? <>
+                    {highlight(words.prefix, path)}
+                    <span className={styles.word} data-diff-emphasis="word">
+                      {highlight(side === 'left' ? words.left : words.right, path)}
+                    </span>
+                    {highlight(words.suffix, path)}
+                  </>
+                : highlight(line.content, path)
+              : ''}
+          </span>
+        </span>
+      </div>
+    )
+  }
+
+  const splitInnerStyle = {
+    minWidth: `max(100%, calc(${splitMaxCols}ch + 12px))`,
+  }
+
+  const renderSplitList = (side: 'left' | 'right', part: 'gutter' | 'code') => (
+    <div style={{ height: rows.length * LINE_HEIGHT }}>
+      <div style={{ paddingTop: first * LINE_HEIGHT }}>
+        {visible.map((row, index) => renderSplitRow(row, first + index, side, part))}
+      </div>
+    </div>
+  )
+
+  const renderSplitPane = (side: 'left' | 'right') => (
+    <div className={styles.splitPane}>
+      <div className={styles.splitPaneHead}>
+        {side === 'left' ? t('diff.split.old') : t('diff.split.new')}
+      </div>
+      <div className={styles.splitPaneBody}>
+        <div
+          className={styles.splitGutter}
+          ref={side === 'left' ? leftGutterRef : rightGutterRef}
+        >
+          {renderSplitList(side, 'gutter')}
+        </div>
+        <div
+          className={styles.splitCode}
+          ref={side === 'left' ? scrollRef : rightScrollRef}
+          onScroll={onSplitCodeScroll(side)}
+        >
+          <div
+            className={styles.splitInner}
+            style={splitInnerStyle}
+            ref={side === 'left' ? rowsBoxRef : undefined}
+          >
+            {renderSplitList(side, 'code')}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+
   const showFiles = report.files.length > 1 && !hideFiles
 
   return (
@@ -1116,8 +1334,7 @@ export function DiffViewer({
               setActionError(null)
               setActionNotice(null)
               setPendingDiscard(null)
-              setScrollTop(0)
-              scrollRef.current?.scrollTo({ top: 0 })
+              resetDiffScroll()
             }}
           >
             <span
@@ -1240,8 +1457,7 @@ export function DiffViewer({
                       title={t(MODE_TITLES[value])}
                       onClick={() => {
                         setMode(value)
-                        setScrollTop(0)
-                        scrollRef.current?.scrollTo({ top: 0 })
+                        resetDiffScroll()
                       }}
                     >
                       {t(MODE_LABELS[value])}
@@ -1271,8 +1487,7 @@ export function DiffViewer({
                         aria-label={t('diff.file.previous')}
                         onClick={() => {
                           selectFile(Math.max(0, active - 1))
-                          scrollRef.current?.scrollTo({ top: 0 })
-                          setScrollTop(0)
+                          resetDiffScroll()
                         }}
                       >
                         <ToolbarIcon name="chevronLeft" size={14} />
@@ -1287,8 +1502,7 @@ export function DiffViewer({
                           selectFile(
                             Math.min(report.files.length - 1, active + 1),
                           )
-                          scrollRef.current?.scrollTo({ top: 0 })
-                          setScrollTop(0)
+                          resetDiffScroll()
                         }}
                       >
                         <ToolbarIcon name="chevronRight" size={14} />
@@ -1314,8 +1528,7 @@ export function DiffViewer({
                     } catch {
                       // Storage unavailable: the toggle stays session-only.
                     }
-                    scrollRef.current?.scrollTo({ top: 0 })
-                    setScrollTop(0)
+                    resetDiffScroll()
                   }}
                 >
                   {t('diff.wrap.label')}
@@ -1483,13 +1696,6 @@ export function DiffViewer({
           </div>
         ) : (
           <>
-        {mode === 'split' ? (
-          <div className={styles.splitHeader} aria-hidden="true">
-            <span>{t('diff.split.old')}</span>
-            <span>{t('diff.split.new')}</span>
-          </div>
-        ) : null}
-
         {capped ? (
           <p className={styles.banner} role="status">
             {t('diff.banner.truncated')}
@@ -1531,28 +1737,42 @@ export function DiffViewer({
         ) : null}
         {actionNotice ? <p className={shared.notice}>{actionNotice}</p> : null}
 
-        <div className={styles.diffPane}>
+        <div className={styles.diffPane} data-split-panes={splitPanes ? 'true' : undefined}>
+        {splitPanes ? (
+          <div className={styles.splitBoard}>
+            {renderSplitPane('left')}
+            {renderSplitPane('right')}
+          </div>
+        ) : (
         <div
           className={styles.scroll}
+          data-flow={flowLayout ? 'true' : undefined}
           ref={scrollRef}
           onScroll={(event) => {
             setScrollTop(event.currentTarget.scrollTop)
             setContentHeight(event.currentTarget.scrollHeight)
           }}
         >
-          {wrap && wrapAvailable ? (
-            <div className={`${styles.rows} ${styles.wrapped}`}>
+          {mode === 'split' ? (
+            <div className={styles.splitHeader} aria-hidden="true">
+              <span>{t('diff.split.old')}</span>
+              <span>{t('diff.split.new')}</span>
+            </div>
+          ) : null}
+          {flowLayout ? (
+            <div ref={rowsBoxRef} className={`${styles.rows} ${styles.wrapped}`}>
               {rows.map((row, index) => renderRow(row, index, false))}
             </div>
           ) : (
-            <div style={{ height: rows.length * LINE_HEIGHT }} className={styles.rows}>
+            <div ref={rowsBoxRef} style={{ height: rows.length * LINE_HEIGHT }} className={styles.rows}>
               <div style={{ paddingTop: first * LINE_HEIGHT }}>
                 {visible.map((row, index) => renderRow(row, first + index, true))}
               </div>
             </div>
           )}
         </div>
-          {rows.length > 0 ? (
+        )}
+          {rows.length > 0 && !splitPanes ? (
             <div
               className={styles.minimap}
               aria-hidden="true"
@@ -1564,9 +1784,11 @@ export function DiffViewer({
                   return
                 }
                 const ratio = Math.min(1, Math.max(0, (event.clientY - box.top) / box.height))
-                scrollRef.current?.scrollTo({
-                  top: Math.max(0, ratio * total - viewportHeight / 2),
-                })
+                const top = Math.max(0, ratio * total - viewportHeight / 2)
+                scrollRef.current?.scrollTo({ top })
+                rightScrollRef.current?.scrollTo({ top })
+                leftGutterRef.current?.scrollTo({ top })
+                rightGutterRef.current?.scrollTo({ top })
               }}
             >
               <span

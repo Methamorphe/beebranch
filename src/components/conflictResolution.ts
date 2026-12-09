@@ -1,7 +1,7 @@
 import type { ConflictRegion, ConflictView, HeadState, InProgressOperation } from '../types/git'
 
 /** Lines kept for one marker block. A region without a choice stays undecided. */
-export type RegionChoice = { ours: boolean[]; theirs: boolean[]; base: boolean }
+export type RegionChoice = { ours: boolean[]; theirs: boolean[]; base: boolean; theirsFirst?: boolean }
 export type Choices = Record<number, RegionChoice>
 export type PresetKind = 'ours' | 'theirs' | 'both' | 'base'
 export type ChoiceKind = PresetKind | 'custom'
@@ -44,16 +44,42 @@ export function assembleRegions(
     const choice = choices[region.index]
     if (!choice) {
       out.push(...lines.slice(region.start - 1, region.end))
-    } else if (choice.base) {
-      out.push(...region.base)
     } else {
-      out.push(...region.ours.filter((_, index) => choice.ours[index]))
-      out.push(...region.theirs.filter((_, index) => choice.theirs[index]))
+      out.push(...(chosenLines(region, choice) ?? []))
     }
     cursor = region.end
   }
   out.push(...lines.slice(cursor))
   return out.join('\n')
+}
+
+/**
+ * 1-based line span of each region inside `assembleRegions(...)`. A decided
+ * region that keeps no line spans zero lines: `end === start - 1`.
+ */
+export function regionSpans(
+  regions: ConflictRegion[],
+  choices: Choices,
+): Record<number, { start: number; end: number }> {
+  const spans: Record<number, { start: number; end: number }> = {}
+  let shift = 0
+  for (const region of regions) {
+    const choice = choices[region.index]
+    const original = region.end - region.start + 1
+    const length = !choice
+      ? original
+      : (chosenLines(region, choice) ?? []).length
+    const start = region.start + shift
+    spans[region.index] = { start, end: start + length - 1 }
+    shift += length - original
+  }
+  return spans
+}
+
+/** First column-zero conflict marker line (1-based), or null. */
+export function firstMarkerLine(content: string): number | null {
+  const at = content.split('\n').findIndex((line) => line.startsWith('<<<<<<<'))
+  return at < 0 ? null : at + 1
 }
 
 export type DiffToken = { text: string; changed: boolean }
@@ -136,14 +162,13 @@ export function pairConflictLines(ours: string[], theirs: string[]): DiffRow[] {
   return rows
 }
 
-/** Lines a decided region contributes, in ours-then-theirs order. */
+/** Lines a decided region contributes in the selected order. */
 export function chosenLines(region: ConflictRegion, choice: RegionChoice | undefined): string[] | null {
   if (!choice) return null
   if (choice.base) return region.base
-  return [
-    ...region.ours.filter((_, index) => choice.ours[index]),
-    ...region.theirs.filter((_, index) => choice.theirs[index]),
-  ]
+  const ours = region.ours.filter((_, index) => choice.ours[index])
+  const theirs = region.theirs.filter((_, index) => choice.theirs[index])
+  return choice.theirsFirst ? [...theirs, ...ours] : [...ours, ...theirs]
 }
 
 export type SortieLine = {

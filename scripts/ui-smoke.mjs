@@ -171,6 +171,10 @@ function mockScript(commits, rows, diffLines) {
         state: { ...repo.state, operation:null, conflicts:{ files:[] }, worktree:{ staged:0, unstaged:0, untracked:0, conflicted:0 } },
         generation: 3 }
     },
+    sync_fetch_all: ({ request }) => {
+      (window.__fetchAllCalls ??= []).push(request.repoId)
+      return { data: [], generation: repo.generation, state: repo.state }
+    },
     repo_list_open: () => [repo.repo],
     repo_get_state: (args) => {
       (window.__stateCalls ??= []).push(args)
@@ -195,7 +199,26 @@ function mockScript(commits, rows, diffLines) {
       },
     }),
     status_get: () => ({ data: status, generation: 1 }),
-    refs_get: () => ({ data: refs, generation: 1 }),
+    refs_get: () => {
+      window.__refsReads = (window.__refsReads ?? 0) + 1
+      return { data: refs, generation: window.__generationOverride ?? 1 }
+    },
+    pipeline_overview: ({ repoId }) => {
+      if (repoId !== 'repo_demo') return null
+      window.__pipelineReads = (window.__pipelineReads ?? 0) + 1
+      const result = {
+        provider: 'gitlab', projectId: 1, projectPath: 'team/payment-platform',
+        projectName: 'payment-platform', projectWebUrl: 'https://gitlab.example.test/team/payment-platform',
+        branch: 'main', sha: commits[0].sha,
+        pipelines: [{ id: 1, status: 'success', sha: commits[0].sha }],
+      }
+      if (!window.__holdPipeline) return result
+      return new Promise((resolve) => {
+        window.__releasePipeline = (status) => resolve({
+          ...result, pipelines: [{ ...result.pipelines[0], status }],
+        })
+      })
+    },
     commit_get: (args) => ({
       data: { ...commit, summary: { ...commit.summary, sha: args.sha ?? commit.summary.sha } },
       generation: 1,
@@ -260,7 +283,10 @@ function mockScript(commits, rows, diffLines) {
       return null
     },
     tools_detect: () => ({ editors: [], terminals: [], diffTools: [], mergeTools: [], configured: [] }),
-    stash_list: () => [],
+    stash_list: () => {
+      window.__stashReads = (window.__stashReads ?? 0) + 1
+      return []
+    },
     worktree_list: () => ({ mainWorktree: '/tmp/beebranch-demo', entries: [
       { path: '/tmp/beebranch-demo', head: commits[0].sha, branch: 'main', bare: false, detached: false, main: true, changedFiles: 3, dirty: true },
       { path: '/tmp/beebranch-demo-hotfix', head: commits[3].sha, branch: 'fix/hotfix', bare: false, detached: false, main: false, changedFiles: 0, dirty: false },
@@ -285,7 +311,7 @@ function mockScript(commits, rows, diffLines) {
       { line: 1, sha: commits[0].sha, author: 'Alice', authorMail: 'a@b.c', authorTime: 1700000000, summary: 'first', content: 'fn main()', previous: undefined, groupStart: true },
       { line: 2, sha: commits[0].sha, author: 'Alice', authorMail: 'a@b.c', authorTime: 1700000000, summary: 'first', content: '{}', previous: undefined, groupStart: false },
     ] }),
-    conflict_get: () => ({ path: 'src/main.rs', eol: 'lf', hasMarkers: true, markerLines: [1, 3, 5], resolved: false, binary: false, tooLarge: false,
+    conflict_get: (args) => ({ path: args.request.path, eol: 'lf', hasMarkers: true, markerLines: [1, 3, 5], resolved: false, binary: false, tooLarge: false,
       ours: { content: 'ours\\n', bytes: 5, truncated: false },
       theirs: { content: 'theirs\\n', bytes: 7, truncated: false },
       working: { content: '<<<<<<< HEAD\\nours\\n=======\\ntheirs\\n>>>>>>> theirs\\n', bytes: 43, truncated: false },
@@ -801,6 +827,7 @@ try {
     throw new Error('recent repository button not found')
   }
 
+  await waitFor(client, `(window.__fetchAllCalls ?? []).includes('repo_demo')`, 'fetch all remotes on repository open')
   await waitFor(client, `document.querySelector('canvas') !== null`, 'graph canvas')
   await delay(500)
 
@@ -812,9 +839,16 @@ try {
   // A filesystem change reported by the backend watcher must refresh the
   // cached repository state, so the local-modifications row appears without a
   // manual fetch.
+  const pipelineBadge = 'button[aria-label^="État des pipelines du dépôt"]'
+  const badgeLabel = `document.querySelector(${JSON.stringify(pipelineBadge)})?.textContent`
+  await waitFor(client, `${badgeLabel}?.includes('Succès')`, 'initial CI status')
+  const beforeReads = await evaluate(client, `({
+    refs: window.__refsReads, stashes: window.__stashReads, pipeline: window.__pipelineReads,
+  })`)
   const beforeStateCalls = await evaluate(client, `(() => {
     window.__worktreeOverride = { staged: 2, unstaged: 1, untracked: 0, conflicted: 0 }
     window.__generationOverride = 2
+    window.__holdPipeline = true
     const before = (window.__stateCalls ?? []).length
     window.__emitTauriEvent('repo://changed', {
       repoId: 'repo_demo', generation: 2, areas: ['worktree', 'state'],
@@ -826,6 +860,24 @@ try {
     `document.querySelector('[data-role="worktree"]')?.getAttribute('aria-label').includes('2 préparé(s) · 1 modifié(s) · 0 nouveau(x)')`,
     'worktree summary refresh without fetch',
   )
+  await waitFor(client, 'typeof window.__releasePipeline === "function"', 'CI refresh in flight')
+  const duringRefresh = await evaluate(client, `(() => {
+    const badge = document.querySelector(${JSON.stringify(pipelineBadge)})
+    if (!badge?.textContent.includes('Succès')) throw new Error('CI status disappeared during refresh')
+    badge.click()
+    return { refs: window.__refsReads, stashes: window.__stashReads, pipeline: window.__pipelineReads }
+  })()`)
+  for (const key of ['refs', 'stashes', 'pipeline']) {
+    if (duringRefresh[key] - beforeReads[key] !== 1) {
+      throw new Error(`Expected one ${key} read during refresh: ${JSON.stringify({ beforeReads, duringRefresh })}`)
+    }
+  }
+  await evaluate(client, `(() => {
+    window.__holdPipeline = false
+    window.__releasePipeline('running')
+  })()`)
+  await waitFor(client, `${badgeLabel}?.includes('En cours')`, 'updated CI status')
+  await evaluate(client, `document.querySelector(${JSON.stringify(pipelineBadge)})?.click()`)
   const afterStateCalls = await evaluate(client, `(window.__stateCalls ?? []).length`)
   if (afterStateCalls <= beforeStateCalls) {
     throw new Error(
@@ -846,6 +898,35 @@ try {
     'worktree summary restored',
   )
   const repoChangeRefresh = { beforeStateCalls, afterStateCalls }
+  const automaticFetch = await evaluate(client, `(async () => {
+    const tab = document.querySelector('button[title="/tmp/beebranch-demo"][aria-current="page"]')
+    if (!tab) throw new Error('active repository tab missing')
+    const original = window.__TAURI_INTERNALS__.invoke
+    const requests = []
+    let rejectFetch
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command !== 'sync_fetch_all') return original(command, args)
+      requests.push(args.request)
+      return new Promise((_, reject) => { rejectFetch = reject })
+    }
+    try {
+      tab.click()
+      tab.click()
+      if (requests.length !== 1 || requests[0].repoId !== 'repo_demo') {
+        throw new Error('tab clicks must fetch all remotes once per in-flight repository')
+      }
+      rejectFetch({ code: 'sync.fetch_all_failed', message: 'offline' })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (!document.querySelector('canvas')) throw new Error('fetch failure hid the history')
+      tab.click()
+      if (requests.length !== 2) throw new Error('tab click must retry a failed fetch')
+      rejectFetch({ code: 'sync.fetch_all_failed', message: 'offline' })
+      return requests.length
+    } finally {
+      window.__TAURI_INTERNALS__.invoke = original
+    }
+  })()`)
+  if (automaticFetch !== 2) throw new Error('automatic repository tab fetch failed')
   await evaluate(client, `document.fonts.ready.then(() => true)`)
   // The current repository workspace has its own interaction checks. The
   // previous destination-page checks are retained for historical comparison.
@@ -1254,9 +1335,9 @@ try {
         : original(command, args)
   })()`)
   const setCommitMessage = async (value) => evaluate(client, `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     if (!editor) return false
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(editor, ${JSON.stringify(value)})
     editor.dispatchEvent(new Event('input', { bubbles: true }))
     return true
@@ -1360,7 +1441,7 @@ try {
   }
   await screenshot(client, 'p1-views.png')
   const markers = {
-    Commit: ['Nouveau commit', 'Options du commit'],
+    Commit: ['Nouveau commit', 'Options'],
     Synchronisation: ['Remote et branche', 'Progression'],
     Stashes: ['Créer un stash', 'Stashes'],
     'Deep search': ['Recherche approfondie'],
@@ -1410,7 +1491,7 @@ try {
     Submodules: ['Sous-modules', 'vendor/sdk'],
     Patches: ['Patches', 'Provenance'],
     'File history & blame': ['Historique de fichier', 'Blame'],
-    'Profiles & settings': ['Apparence', 'Profils', 'Travail'],
+    'Profiles & settings': ['Apparence', 'Profils et comptes', 'Identité et commits'],
   }
   const p2Checks = Object.fromEntries(
     Object.entries(p2Markers).map(([label, expected]) => [
@@ -1461,7 +1542,7 @@ try {
     const found = await evaluate(client, `(() => {
       const button = document.querySelector('aside button[data-view="${target}"]')
       if (!button) return false
-      const toggle = button.closest('section').querySelector('button[aria-expanded="false"]')
+      const toggle = button.closest('section')?.querySelector('button[aria-expanded="false"]')
       if (toggle) toggle.click()
       button.click(); return true
     })()`)
@@ -1582,8 +1663,9 @@ try {
     return true
   })()`)
 
-  // Exercise the lower settings section, including edit/cancel and failed saves.
+  // Exercise profile editing, cancellation, and failed saves.
   await go('profiles')
+  await evaluate(client, `document.querySelector('#settings-tab-profiles').click()`)
   await evaluate(client, `(() => {
     const original = window.__TAURI_INTERNALS__.invoke
     const fixture = { profiles: [{ id:'profile-1', name:'Travail', userName:'Alice', userEmail:'alice@example.test', defaultPull:'rebase', createdAt:1700000000 }], activeId:'profile-1' }
@@ -1656,6 +1738,8 @@ try {
   await waitFor(client, `document.body.innerText.includes('Profil supprimé.')`, 'delete edited profile')
   assertUI('profile-delete-exits-edit-mode', await evaluate(client, `document.querySelector('#profile-editor-title').textContent === 'Créer un profil' && document.querySelector('input[name="profileName"]').value === '' && !document.querySelector('article[aria-label="Profil Personnel modifié"]')`))
   await client.send('Emulation.setDeviceMetricsOverride', { width:1440, height:900, deviceScaleFactor:1, mobile:false })
+
+  await evaluate(client, `document.querySelector('#settings-tab-appearance').click()`)
 
   // Custom wallpaper: the native picker is faked, then the whole chain must
   // run — backend read, CSS layer, option sliders and persistence.
@@ -1761,7 +1845,7 @@ try {
   await evaluate(client, `document.querySelector('button[aria-pressed="false"]').click()`)
   await delay(100)
   const graphComposer = await evaluate(client, `(() => {
-    const composer = document.querySelector('textarea[aria-label="Message de commit"]')
+    const composer = document.querySelector('input[aria-label="Résumé du commit"]')
     const b = composer?.getBoundingClientRect()
     return { top:b?.top, bottom:b?.bottom, height:b?.height, viewport:innerHeight, children:[...document.querySelector('[aria-label="Préparation du prochain commit"]').children].map(e => ({ class:e.className, top:e.getBoundingClientRect().top, height:e.getBoundingClientRect().height })) }
   })()`)
@@ -1783,7 +1867,7 @@ try {
   await evaluate(client, `(() => {
     const canvas = document.querySelector('canvas')
     const scroll = canvas.parentElement
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
     window.__commitTypingSamples = []
     window.__sampleCommitTyping = true
     window.__typingCanvas = canvas
@@ -1803,7 +1887,7 @@ try {
   const typingFrames = await evaluate(client, `window.__sampleCommitTyping = false; window.__commitTypingSamples`)
   assertUI('commit-typing-keeps-graph-stable', typingFrames.length > 0 && typingFrames.every((sample) => sample.focus && sample.sameCanvas && sample.scroll === typingFrames[0].scroll && Math.abs(sample.top - typingFrames[0].top) < 1 && Math.abs(sample.left - typingFrames[0].left) < 1 && sample.width === typingFrames[0].width && sample.height === typingFrames[0].height))
   await screenshot(client, 'ux-commit-typing-stable.png')
-  await fill('textarea[aria-label="Message de commit"]', '')
+  await fill('input[aria-label="Résumé du commit"]', '')
   await evaluate(client, `document.querySelector('canvas').parentElement.scrollTop = 0`)
 
   assertUI('no-dedicated-changes-tab', await evaluate(client, `!document.querySelector('aside button[data-view="status"]')`))
@@ -2057,7 +2141,7 @@ try {
   assertUI('inspector-can-close', await evaluate(client, `!document.querySelector('aside[aria-label="Détail du commit"]')`))
 
   await go('status')
-  await fill('textarea[aria-label="Message de commit"]', 'fix: conserver mon brouillon')
+  await fill('input[aria-label="Résumé du commit"]', 'fix: conserver mon brouillon')
   await go('graph')
   await go('status')
   assertUI('draft-survives-navigation', await evaluate(client, `document.querySelector('textarea').value === 'fix: conserver mon brouillon'`))
@@ -2190,23 +2274,34 @@ try {
   await waitFor(client, `document.querySelector('[role="alertdialog"]') === null`, 'bulk discard closed')
   await waitFor(client, `document.querySelector('[aria-label="Fichiers sélectionnés"]') === null`, 'discard selection cleared')
 
+  await fill('textarea[aria-label="Description (facultative)"]', 'Corps du commit conservé.')
   const commitCallsBeforeShortcut = await evaluate(client, '(window.__amendCalls ?? []).length')
   await evaluate(client, `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
+    const editor = document.querySelector('textarea[aria-label="Description (facultative)"]')
     editor.focus()
     editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
   })()`)
   await waitFor(client, `(window.__amendCalls ?? []).length > ${commitCallsBeforeShortcut}`, 'keyboard commit call')
   const shortcutCommit = await evaluate(client, `window.__amendCalls.at(-1)`)
-  assertUI('commit-keyboard-shortcut', shortcutCommit.amend === false && shortcutCommit.message.includes('fix: conserver mon brouillon'))
-  await waitFor(client, `Boolean(document.querySelector('[class*="successActions"]'))`, 'commit success actions')
+  assertUI('commit-keyboard-shortcut', shortcutCommit.amend === false && shortcutCommit.message === 'fix: conserver mon brouillon\n\nCorps du commit conservé.')
+  await waitFor(client, `Boolean(document.querySelector('[data-toasts] [data-channel="undo-offer"]'))`, 'commit success toast')
+  assertUI('commit-keeps-file-panel', await evaluate(client, `document.querySelector('input[aria-label="Résumé du commit"]') !== null`))
   assertUI('commit-success-actions', await evaluate(client, `(() => {
-    const actions = document.querySelector('[class*="successActions"]')
-    return [...actions.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Copier le SHA')
-      && [...actions.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Annuler le commit')
+    const toast = document.querySelector('[data-toasts] [data-channel="undo-offer"]')
+    if (!toast) return false
+    const labels = [...toast.querySelectorAll('button')].map((button) => button.textContent.trim())
+    return toast.textContent.includes('créé')
+      && labels.includes('Copier le SHA')
+      && labels.includes('Annuler le commit')
   })()`))
-  await evaluate(client, `([...document.querySelectorAll('[class*="successActions"] button')].find((button) => button.textContent.trim() === 'Annuler le commit')).click()`)
-  await waitFor(client, `document.querySelector('[class*="successActions"]') === null`, 'commit undo closes feedback')
+  assertUI('commit-success-not-in-composer', await evaluate(client, `(() => {
+    const panel = document.querySelector('aside[aria-label="Préparation du prochain commit"]')
+      ?? document.querySelector('input[aria-label="Résumé du commit"]')?.closest('aside')
+    if (!panel) return false
+    return ![...panel.querySelectorAll('button')].some((button) => button.textContent.trim() === 'Copier le SHA')
+  })()`))
+  await evaluate(client, `([...document.querySelectorAll('[data-toasts] [data-channel="undo-offer"] button')].find((button) => button.textContent.trim() === 'Annuler le commit')).click()`)
+  await waitFor(client, `![...document.querySelectorAll('[data-toasts] [data-channel="undo-offer"] button')].some((button) => button.textContent.trim() === 'Annuler le commit')`, 'commit undo closes toast')
   await evaluate(client, `window.__amendCalls = []`)
   await evaluate(client, `document.querySelector('button[aria-label="Actions pour src/module-1.ts"]').click()`)
   await delay(80)
@@ -2576,18 +2671,19 @@ try {
   const menuButton = (needle) => `[...document.querySelector('[role="menu"]').querySelectorAll('button')].find((b) => b.textContent.includes(${JSON.stringify(needle)}))`
   const featureMenu = await moveToBadge(12)
   await openBranchRefMenu(featureMenu)
-  assertUI('branch-menu-offers-push', await evaluate(client, `Boolean(${menuButton('Pousser vers origin/feature')})`))
+  assertUI('branch-menu-offers-publish', await evaluate(client, `Boolean(${menuButton('Publier vers origin/feature')})`))
   assertUI('branch-menu-offers-upstream', await evaluate(client, `Boolean(${menuButton('Définir l')})`))
-  await evaluate(client, `${menuButton('Pousser vers origin/feature')}.click()`)
-  await delay(120)
-  assertUI('branch-menu-push-connected', await evaluate(client, `window.__toolbarCalls.some(([command, args]) => command === 'sync_push' && args.request.remote === 'origin' && args.request.branch === 'feature' && args.request.setUpstream !== true)`))
+  await evaluate(client, `${menuButton('Publier vers origin/feature')}.click()`)
+  await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'branch publish confirmation')
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche').click()`)
+  await waitFor(client, `window.__toolbarCalls.some(([command, args]) => command === 'sync_push' && args.request.remote === 'origin' && args.request.branch === 'feature' && args.request.setUpstream === true)`, 'branch publish push')
   await openBranchRefMenu(featureMenu)
   await evaluate(client, `${menuButton('Définir l')}.click()`)
   await delay(60)
   assertUI('branch-menu-lists-remote-branches', await evaluate(client, `Boolean(${menuButton('origin/main')}) && !document.querySelector('[role="menu"]').innerText.includes('origin/HEAD')`))
   await evaluate(client, `${menuButton('origin/main')}.click()`)
   await delay(120)
-  assertUI('branch-menu-upstream-connected', await evaluate(client, `window.__toolbarCalls.some(([command, args]) => command === 'branch_upstream' && args.request.branch === 'feature' && args.request.upstream === 'origin/main')`))
+  assertUI('branch-menu-upstream-connected', await evaluate(client, `window.__toolbarCalls.some(([command, args]) => command === 'branch_upstream' && args.request.branch === 'feature' && args.request.upstream === 'refs/remotes/origin/main')`))
   await screenshot(client, 'ux-branch-menu.png')
   // A refused push must not be a dead end: the recovery dialog fetches the
   // remote, states the divergence, and offers the two outcomes Git cannot
@@ -2969,12 +3065,13 @@ try {
   assertUI('graph-ref-menu-dismiss', await evaluate(client, `!document.querySelector('[role="menu"]')`))
 
   await openRefMenu(12)
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'fast-forward available in branch menu')
   const refActions = await evaluate(client, `(() => {
     const menu = document.querySelector('[role="menu"]')
     return {
       rename: menu.textContent.includes('Renommer'),
       remove: menu.textContent.includes('Supprimer'),
-      merge: menu.textContent.includes('Fusionner main dans feature'),
+      merge: menu.textContent.includes('Fusionner feature dans main'),
     }
   })()`)
   assertUI('graph-ref-menu-branch-management', refActions.rename && refActions.remove && refActions.merge)
@@ -3027,11 +3124,12 @@ try {
     }
   })()`)
   await openRefMenu(12)
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'fast-forward available in full branch menu')
   const branchCoverage = await evaluate(client, `document.querySelector('[role="menu"]').innerText`)
   assertUI('branch-menu-covers-right-click-actions', [
-    'Pousser vers origin/feature',
-    'Avancer feature sur main',
-    'Fusionner main dans feature',
+    'Publier vers origin/feature',
+    'Avance rapide : main sur feature',
+    'Fusionner feature dans main',
     'Rebaser main sur feature',
     'Créer un worktree à partir d’ici…',
     'Cherry-picker ce commit',
@@ -3052,9 +3150,9 @@ try {
 
   await evaluate(client, `${menuButton('Réinitialiser main sur ce commit')}.click()`)
   await delay(60)
-  assertUI('branch-menu-reset-reversible-only', await evaluate(client, `(() => {
+  assertUI('branch-menu-reset-modes', await evaluate(client, `(() => {
     const text = document.querySelector('[role="menu"]').innerText
-    return text.includes('Douce — garde l’index') && text.includes('Mixte — vide l’index') && !text.includes('Dure')
+    return text.includes('Douce — garde l’index') && text.includes('Mixte — vide l’index') && text.includes('Hard — réinitialise')
   })()`))
   await evaluate(client, `${menuButton('Douce — garde l’index')}.click()`)
   await delay(120)
@@ -3399,24 +3497,22 @@ try {
     window.__generationOverride = 41
     window.__emitTauriEvent('repo://changed', { repoId: 'repo_demo', generation: 41, areas: ['state'] })
   })()`)
-  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim().startsWith('Conflits et opération')).click()`)
-  await waitFor(client, `document.querySelector('section[aria-label="Conflits et opération"] textarea') !== null`, 'history operation panel')
-  await waitFor(client, `!document.querySelector('section[aria-label="Conflits et opération"] textarea').disabled`, 'conflict loaded')
-  assertUI('history-continue-blocked-until-resolved', await evaluate(client, `[...document.querySelectorAll('section[aria-label="Conflits et opération"] button')].find((button) => button.textContent.trim() === 'Continuer').disabled`))
-  await evaluate(client, `document.querySelector('section[aria-label="Conflits et opération"] [aria-label="Résoudre les conflits par région"] button[aria-pressed]').click()`)
-  await evaluate(client, `[...document.querySelectorAll('section[aria-label="Conflits et opération"] button')].find((button) => button.textContent.includes('Marquer résolu')).click()`)
-  await waitFor(client, `!document.querySelector('section[aria-label="Conflits et opération"] textarea')`, 'last conflict resolved')
+  await evaluate(client, `[...document.querySelectorAll('main button')].find((button) => button.textContent.trim() === 'Résoudre').click()`)
+  await waitFor(client, `document.querySelector('[data-central-editor] [data-region] input:not(:disabled)') !== null`, 'conflict loaded')
+  assertUI('history-continue-blocked-until-resolved', await evaluate(client, `[...document.querySelectorAll('[data-conflict-operation] button')].find((button) => button.textContent.trim() === 'Continuer').disabled`))
+  await evaluate(client, `document.querySelector('[data-central-editor] [data-region] input').click()`)
+  await evaluate(client, `[...document.querySelectorAll('[data-central-editor] button')].find((button) => button.textContent.includes('Marquer résolu')).click()`)
+  await waitFor(client, `document.querySelector('#conflict-files h3')?.textContent.includes('Fichiers résolus')`, 'last conflict resolved')
   assertUI('history-last-conflict-keeps-operation-controls', await evaluate(client, `(() => {
-    const buttons = [...document.querySelectorAll('section[aria-label="Conflits et opération"] button')]
+    const buttons = [...document.querySelectorAll('[data-conflict-operation] button')]
     return !buttons.find((button) => button.textContent.trim() === 'Continuer')?.disabled
       && buttons.some((button) => button.textContent.trim() === 'Abandonner')
       && !buttons.some((button) => button.textContent.trim() === 'Sauter')
-      && document.querySelector('canvas').getBoundingClientRect().height > 100
   })()`))
   await screenshot(client, 'history-last-conflict.png')
-  await evaluate(client, `[...document.querySelectorAll('section[aria-label="Conflits et opération"] button')].find((button) => button.textContent.trim() === 'Continuer').click()`)
+  await evaluate(client, `[...document.querySelectorAll('[data-conflict-operation] button')].find((button) => button.textContent.trim() === 'Continuer').click()`)
   await waitFor(client, `window.__historyContinued && !document.body.innerText.includes('Opération en cours :')`, 'merge continued from history')
-  assertUI('history-merge-completed-without-navigation', await evaluate(client, `document.querySelector('main h1').textContent === 'Historique' && document.querySelector('canvas').getBoundingClientRect().height > 100 && !document.querySelector('section[aria-label="Conflits et opération"]')`))
+  assertUI('history-merge-completed-without-navigation', await evaluate(client, `document.querySelector('main h1').textContent === 'Historique' && document.querySelector('canvas').getBoundingClientRect().height > 100 && !document.querySelector('#conflict-files')`))
   await evaluate(client, `(() => {
     window.__TAURI_INTERNALS__.invoke = window.__historyScenarioOriginal
     delete window.__historyScenarioOriginal
@@ -3461,6 +3557,7 @@ try {
   await go('graph')
   await a11yAudit('graph')
   await go('profiles')
+  await evaluate(client, `document.querySelector('#settings-tab-general').click()`)
   await waitFor(client, `document.body.innerText.includes('Mises à jour signées')`, 'updates settings')
   assertUI('update-settings-signature-and-no-telemetry', await evaluate(client, `document.body.innerText.includes('Manifeste signé vérifié avant installation') && document.body.innerText.includes('Aucune télémétrie') && document.body.innerText.includes('0.4.0')`))
   await evaluate(client, `(() => { const button = [...document.querySelectorAll('button')].find((b) => b.textContent.includes('Vérifier les mises à jour')); button?.click() })()`)
@@ -3508,6 +3605,7 @@ try {
 
   // The settings page keeps its explicit confirm-then-install flow.
   await go('profiles')
+  await evaluate(client, `document.querySelector('#settings-tab-general').click()`)
   await waitFor(client, `document.body.innerText.includes('Mises à jour signées')`, 'updates settings')
   await evaluate(client, `(() => { const button = [...document.querySelectorAll('main button')].find((b) => b.textContent.includes('Vérifier les mises à jour')); button?.click() })()`)
   await waitFor(client, `document.body.innerText.includes('Mise à jour 0.4.1 disponible')`, 'update offered')

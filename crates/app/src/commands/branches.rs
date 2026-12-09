@@ -298,6 +298,14 @@ pub struct IntegrationStartRequest {
     pub fast_forward: MergeFastForward,
     #[serde(default)]
     pub confirmation: Confirmation,
+    pub expected: Option<IntegrationTips>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrationTips {
+    pub source_sha: String,
+    pub target_sha: String,
 }
 
 /// Start a branch drop: merge source into target, or rebase source onto target.
@@ -333,13 +341,17 @@ pub async fn branch_integration_start(
         },
         move |runner, discovery| {
             let worktree = discovery.worktree()?;
-            let result = integration::start(
+            let result = integration::start_reviewed(
                 runner,
                 worktree,
                 &source,
                 &target,
                 request.mode,
                 request.fast_forward,
+                request
+                    .expected
+                    .as_ref()
+                    .map(|tips| (tips.source_sha.as_str(), tips.target_sha.as_str())),
             )?;
             let builder_label = label.clone();
             let target = branch_to_update.clone();

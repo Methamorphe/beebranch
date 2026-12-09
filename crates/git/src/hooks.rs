@@ -47,7 +47,17 @@ pub fn active(
     worktree: &Path,
     point: HookPoint,
 ) -> Result<Vec<ActiveHook>, AppError> {
-    let directory = directory(runner, worktree)?;
+    active_with_path(runner, worktree, point, None)
+}
+
+/// Find the hooks Git resolves with an optional core.hooksPath override.
+pub fn active_with_path(
+    runner: &GitRunner,
+    worktree: &Path,
+    point: HookPoint,
+    hooks_path: Option<&str>,
+) -> Result<Vec<ActiveHook>, AppError> {
+    let directory = resolve_directory(runner, worktree, hooks_path)?;
     Ok(point
         .names()
         .iter()
@@ -60,9 +70,25 @@ pub fn active(
         .collect())
 }
 
-fn directory(runner: &GitRunner, worktree: &Path) -> Result<PathBuf, AppError> {
-    let outcome = runner
-        .run(&CommandSpec::new(GitSubcommand::RevParse, worktree).args(["--git-path", "hooks"]))?;
+/// Directory Git resolves from the working tree's configuration.
+pub fn directory(runner: &GitRunner, worktree: &Path) -> Result<PathBuf, AppError> {
+    resolve_directory(runner, worktree, None)
+}
+
+fn resolve_directory(
+    runner: &GitRunner,
+    worktree: &Path,
+    hooks_path: Option<&str>,
+) -> Result<PathBuf, AppError> {
+    let mut spec =
+        CommandSpec::new(GitSubcommand::RevParse, worktree).args(["--git-path", "hooks"]);
+    if let Some(path) = hooks_path {
+        spec = spec
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+            .env("GIT_CONFIG_VALUE_0", path);
+    }
+    let outcome = runner.run(&spec)?;
     let raw = outcome.stdout.text_lossy();
     let path = PathBuf::from(raw.trim());
     if !outcome.success() || path.as_os_str().is_empty() {

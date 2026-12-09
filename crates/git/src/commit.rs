@@ -436,6 +436,62 @@ pub struct CommitOutcome {
     pub config: CommitConfigView,
 }
 
+/// Load the template Git resolves with the repository's normal config precedence.
+pub fn read_template(runner: &GitRunner, worktree: &Path) -> Result<Option<String>, AppError> {
+    use std::io::Read;
+
+    let output = runner.run(&CommandSpec::new(GitSubcommand::Config, worktree).args([
+        "--null",
+        "--path",
+        "--get",
+        "commit.template",
+    ]))?;
+    if output.exit_code() == Some(1) {
+        return Ok(None);
+    }
+    let output = output.ensure_success()?;
+    let configured = std::str::from_utf8(output.stdout.bytes())
+        .map_err(|error| AppError::invalid_input(error.to_string()))?;
+    let path = worktree.join(configured.trim_end_matches('\0'));
+    let metadata =
+        std::fs::metadata(&path).map_err(|error| AppError::internal(error.to_string()))?;
+    if !metadata.is_file() || metadata.len() > MAX_MESSAGE_CHARS as u64 {
+        return Err(AppError::invalid_input(
+            "Modèle de commit illisible ou trop volumineux.",
+        ));
+    }
+    let mut buffer = String::new();
+    std::fs::File::open(path)
+        .and_then(|file| {
+            file.take((MAX_MESSAGE_CHARS + 1) as u64)
+                .read_to_string(&mut buffer)
+        })
+        .map_err(|error| AppError::internal(error.to_string()))?;
+    if buffer.len() > MAX_MESSAGE_CHARS {
+        return Err(AppError::invalid_input("Modèle de commit trop volumineux."));
+    }
+    Ok(Some(buffer))
+}
+
+/// Git uses a leading '#' for template comments by default.
+pub fn strip_template_comments(runner: &GitRunner, worktree: &Path, text: &str) -> String {
+    let configured = config_value(runner, worktree, "core.commentString")
+        .ok()
+        .flatten()
+        .or_else(|| {
+            config_value(runner, worktree, "core.commentChar")
+                .ok()
+                .flatten()
+        });
+    let marker = configured
+        .as_deref()
+        .filter(|value| !value.is_empty() && *value != "auto")
+        .unwrap_or("#");
+    text.split_inclusive('\n')
+        .filter(|line| !line.starts_with(marker))
+        .collect()
+}
+
 /// Resolve identity and signing configuration.
 ///
 /// Missing identity is reported before running `git commit`, with an explicit
@@ -455,19 +511,42 @@ pub fn read_commit_config(
         .with_detail(format!("user.name={name:?}, user.email={email:?}"))
         .with_remediation("Renseignez-les dans les profils, puis recommencez."));
     }
-    let signing = config_value(runner, worktree, "commit.gpgsign")?.is_some_and(|value| {
-        matches!(
-            value.trim().to_ascii_lowercase().as_str(),
-            "true" | "yes" | "on" | "1"
-        )
-    });
     Ok(CommitConfigView {
         name,
         email,
-        signing,
+        signing: read_signing_enabled(runner, worktree)?,
         signing_key: config_value(runner, worktree, "user.signingkey")?,
         signing_format: config_value(runner, worktree, "gpg.format")?,
     })
+}
+
+/// Whether Git enables commit signing for this working tree.
+pub fn read_signing_enabled(runner: &GitRunner, worktree: &Path) -> Result<bool, AppError> {
+    Ok(
+        config_value(runner, worktree, "commit.gpgsign")?.is_some_and(|value| {
+            matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "true" | "yes" | "on" | "1"
+            )
+        }),
+    )
+}
+
+/// Resolve the identity and signing configuration with BeeBranch's commit options.
+pub fn read_commit_config_with_options(
+    runner: &GitRunner,
+    worktree: &Path,
+    options: &CommitOptions,
+) -> Result<CommitConfigView, AppError> {
+    let mut config = read_commit_config(runner, worktree)?;
+    config.signing = options.sign.unwrap_or(config.signing);
+    if let Some(key) = &options.signing_key {
+        config.signing_key = Some(key.trim().to_owned());
+    }
+    if let Some(format) = &options.signing_format {
+        config.signing_format = Some(format.trim().to_owned());
+    }
+    Ok(config)
 }
 
 /// Create or amend a commit.
@@ -498,7 +577,7 @@ pub fn create_streaming<F>(
 where
     F: FnMut(ProcessEvent) + Send + 'static,
 {
-    let config = read_commit_config(runner, worktree)?;
+    let config = read_commit_config_with_options(runner, worktree, options)?;
     let message = options.message.trim_end_matches(['\n', '\r']).to_owned();
 
     let discovery = crate::discover::discover(runner, worktree)?;

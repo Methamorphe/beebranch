@@ -130,6 +130,39 @@ mod tests {
     }
 
     #[test]
+    fn background_fetch_default_only_applies_to_new_stores() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("prefs.sqlite3");
+        let store = Store::open(&path).unwrap();
+        assert_eq!(
+            store.preference("git.autoFetchMinutes").unwrap().as_deref(),
+            Some("1")
+        );
+        store.set_preference("git.autoFetchMinutes", "0").unwrap();
+        drop(store);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(
+            reopened
+                .preference("git.autoFetchMinutes")
+                .unwrap()
+                .as_deref(),
+            Some("0")
+        );
+        reopened
+            .with_connection(|connection| {
+                connection.execute(
+                    "DELETE FROM preferences WHERE key = 'git.autoFetchMinutes'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        drop(reopened);
+        let reopened = Store::open(&path).unwrap();
+        assert_eq!(reopened.preference("git.autoFetchMinutes").unwrap(), None);
+    }
+
+    #[test]
     fn preferences_roundtrip() {
         let store = Store::open_in_memory().expect("store");
         assert_eq!(store.preference("theme").unwrap(), None);

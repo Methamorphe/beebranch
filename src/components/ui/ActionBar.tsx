@@ -47,11 +47,11 @@ type Props = {
 }
 
 /**
- * Non-modal decision bar shown above the workspace instead of a dialog.
+ * Non-modal decision card floating over the workspace.
  *
  * It takes focus when it opens (`[data-autofocus]` first), cancels on Escape
  * and gives focus back to its trigger when it closes. Without a slot (a panel
- * rendered on its own) it renders in place.
+ * rendered on its own) it uses the same fixed position.
  */
 export function ActionBar({
   tone = 'primary',
@@ -66,6 +66,7 @@ export function ActionBar({
   const ref = useRef<HTMLDivElement>(null)
   const actionsRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
+  const detailId = useId()
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -96,9 +97,10 @@ export function ActionBar({
       tabIndex={-1}
       role="alertdialog"
       aria-labelledby={titleId}
+      aria-describedby={children ? detailId : undefined}
       aria-busy={busy}
       data-tone={tone}
-      className={styles.bar}
+      className={slot ? styles.bar : `${styles.bar} ${styles.standalone}`}
       onKeyDown={onKeyDown}
     >
       <span className={styles.icon} aria-hidden="true">
@@ -106,7 +108,7 @@ export function ActionBar({
       </span>
       <div className={styles.body}>
         <p id={titleId} className={styles.title}>{title}</p>
-        {children ? <div className={styles.detail}>{children}</div> : null}
+        {children ? <div id={detailId} className={styles.detail}>{children}</div> : null}
       </div>
       <div ref={actionsRef} className={styles.actions}>{actions}</div>
     </div>

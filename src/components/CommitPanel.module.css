@@ -1,12 +1,13 @@
-.compact { flex:none; padding:10px 12px 12px; border-top:1px solid var(--border); background:var(--surface); }
+.compact { container: commit-form / inline-size; flex:none; padding:10px 12px 12px; border-top:1px solid var(--border); background:var(--surface); }
 .stack { display:flex; flex-direction:column; gap:0; }
 .compact section { min-width:0; padding:0; border:0; background:none; }
 .compact h2 { margin:0 0 8px; color:var(--text); font-size:14px; font-weight:600; letter-spacing:0; text-transform:none; }
-.compact textarea { min-height:132px; max-height:200px; padding:10px 12px; font:14px/1.6 var(--sans); }
-.compact textarea::placeholder { color:var(--muted); opacity:.8; }
 .compact p { margin:6px 0 0; font-size:12px; }
-.options { margin:5px 0 8px; color:var(--muted); font-size:12px; }
-.options > summary,
+.messageTools { display:flex; align-items:center; flex-wrap:wrap; gap:4px; margin-top:4px; }
+.messageTools > p { margin:0 0 0 auto !important; }
+.helperMenu { height:24px; min-height:24px; padding:2px 8px; border:0; border-radius:3px; background:transparent; color:var(--muted-strong); font-size:12px; text-transform:none; letter-spacing:0; }
+.helperMenu:hover:not(:disabled) { background:var(--surface-raised); color:var(--text); }
+.recentMenu button { max-width:420px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .identity summary {
   display: flex;
   align-items: center;
@@ -15,25 +16,267 @@
   list-style: none;
   cursor: pointer;
 }
-.options > summary::-webkit-details-marker,
 .identity summary::-webkit-details-marker { display: none; }
-.options > summary > svg,
 .identity summary > svg {
   flex: none;
   transform: rotate(-90deg);
   transition: transform var(--duration-fast) var(--ease-out);
 }
-.options[open] > summary > svg,
 .identity[open] > summary > svg { transform: none; }
-.options > div { margin-top:8px; }
 .identity { margin:8px 0; }
 .compact .submit { width:100%; min-height:36px; font-size:13px; }
 .shortcutHint { display:flex; align-items:center; justify-content:center; gap:3px; margin:5px 0 0 !important; color:var(--muted); font-size:11px !important; }
 .shortcutHint kbd { padding:0 3px; border:1px solid var(--border); border-radius:3px; color:var(--muted-strong); font:10px var(--mono); }
-.successFeedback { animation:commit-success var(--duration-normal) var(--ease-out); }
 .hookLog { margin-top:10px; }
 .hookLogTitle { margin:0 0 6px; color:var(--muted-strong); font-size:11px; font-weight:600; letter-spacing:.03em; text-transform:uppercase; }
-.successActions { display:flex; flex-wrap:wrap; gap:6px; margin-top:7px; }
-.successActions button { min-height:26px; padding:3px 8px; font-size:11px; }
-@keyframes commit-success { from { opacity:0; transform:translateY(4px); } to { opacity:1; transform:none; } }
-@media(max-height:760px) and (min-width:1001px) { .compact textarea { min-height:100px; } }
+/* Embedded in a resizable section: the message field absorbs the height. */
+.compact.embedded { flex:1 1 auto; display:flex; flex-direction:column; min-height:0; padding-top:2px; border-top:0; }
+.embedded .stack, .embedded section { flex:1 1 auto; display:flex; flex-direction:column; min-height:0; }
+
+.messageFields {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+}
+
+.messageFields :is(input, textarea) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: 13px/1.5 var(--sans);
+}
+
+.messageFields input {
+  flex: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.messageFields textarea {
+  min-height: 56px;
+  border-radius: 0 0 var(--radius) var(--radius);
+  resize: vertical;
+}
+
+.messageFields :is(input, textarea):focus-visible {
+  outline: 1px solid var(--accent-text);
+  outline-offset: -2px;
+}
+
+.embedded .messageFields,
+.embedded .messageFields textarea {
+  flex: 1 0 auto;
+}
+
+.embedded .messageFields textarea {
+  resize: none;
+}
+
+@media (max-width: 700px), (max-height: 720px) {
+  .embedded .messageFields,
+  .embedded .messageFields textarea {
+    flex: none;
+  }
+
+  .embedded .messageFields textarea {
+    min-height: 36px;
+  }
+
+  .compact.embedded {
+    padding-bottom: 6px;
+  }
+
+  .embedded .messageFields input {
+    padding-block: 4px;
+  }
+
+  .embedded .messageTools {
+    margin-top: 2px;
+  }
+
+  .embedded .submitRow {
+    margin-top: 4px;
+  }
+
+  .compact.embedded .submit {
+    min-height: 32px;
+  }
+
+  .embedded .publishText {
+    display: flex;
+    gap: 5px;
+    align-items: baseline;
+    white-space: nowrap;
+  }
+
+  .embedded .publishText > :first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .embedded .shortcutHint {
+    display: none;
+  }
+}
+
+.typeMenu,
+.optionsMenu {
+  font: 12px/1.45 var(--sans);
+}
+
+.typeMenu {
+  width: 280px;
+}
+
+.typeMenu button {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.typePrefix {
+  color: var(--muted-strong);
+  font-weight: 600;
+}
+
+.optionsTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.optionsTrigger[data-active] {
+  color: var(--accent-text);
+}
+
+.optionsMenu {
+  width: 292px;
+}
+
+.optionsMenu:popover-open {
+  padding: 8px;
+}
+
+.optionList {
+  display: grid;
+}
+
+.optionsMenu details {
+  margin: 4px 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.optionsMenu :is(textarea, select) {
+  display: block;
+  width: 100%;
+}
+
+.publish {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted-strong);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.publish:has(:checked) {
+  border-color: var(--border-strong);
+  background: var(--surface-raised);
+}
+
+.publish input {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.publishText {
+  display: grid;
+  min-width: 0;
+}
+
+.publishTarget {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.submitRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.submitRow .submit {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+}
+
+
+.publish > svg {
+  display: none;
+  flex: none;
+}
+
+@container commit-form (max-width: 360px) {
+  .publish {
+    max-width: none;
+    gap: 5px;
+  }
+
+  .publish > svg {
+    display: block;
+  }
+
+  .publishText {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .shortcutHint {
+    display: none;
+  }
+
+  .messageTools .helperMenu {
+    padding-inline: 5px;
+  }
+
+  .messageTools > p {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow: hidden;
+    text-align: right;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}

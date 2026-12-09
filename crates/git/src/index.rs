@@ -111,6 +111,19 @@ pub fn discard(
     selections: &[PathSelection],
     expected: &[Fingerprint],
 ) -> Result<IndexResult, AppError> {
+    let (result, patch) = prepare_discard(runner, worktree, selections, expected)?;
+    apply_worktree_patch(runner, worktree, &patch, true)?;
+    Ok(result)
+}
+
+/// Compute the exact forward patch before changing any files. Applying it
+/// in reverse is the discard. Saving it also makes the discard recoverable.
+pub fn prepare_discard(
+    runner: &GitRunner,
+    worktree: &Path,
+    selections: &[PathSelection],
+    expected: &[Fingerprint],
+) -> Result<(IndexResult, Vec<u8>), AppError> {
     verify_fingerprints(worktree, selections, expected)?;
     for selection in selections {
         if is_untracked(runner, worktree, &selection.path)? {
@@ -124,13 +137,81 @@ pub fn discard(
             ));
         }
     }
-    run_selection(
-        runner,
-        worktree,
-        selections,
-        PatchSource::Worktree,
-        PatchMode::Discard,
-    )
+
+    let mut paths: Vec<String> = selections
+        .iter()
+        .map(|selection| selection.path.clone())
+        .collect();
+    paths.sort_unstable();
+    paths.dedup();
+    let (files, hunks, patch) = if selections
+        .iter()
+        .all(|selection| selection.hunks.is_empty())
+    {
+        let mut spec = CommandSpec::new(GitSubcommand::Diff, worktree)
+            .args([
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-renames",
+                "--binary",
+                "--full-index",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+            ])
+            .capture_limits(CaptureLimits {
+                stdout: PATCH_LIMIT,
+                stderr: 16 * 1024,
+            });
+        for path in &paths {
+            spec = spec.path(path);
+        }
+        let outcome = runner.run(&spec)?.ensure_success()?;
+        if outcome.stdout.truncated() {
+            return Err(AppError::invalid_input(
+                "Le patch de récupération est trop volumineux.",
+            ));
+        }
+        (paths, 0, outcome.stdout.bytes().to_vec())
+    } else {
+        if selections
+            .iter()
+            .any(|selection| selection.hunks.is_empty())
+        {
+            return Err(AppError::new(
+                "index.mixed_selection",
+                beebranch_core::ErrorCategory::Input,
+                "Une requête ne peut pas mélanger fichiers entiers et hunks.",
+            ));
+        }
+        let raw = read_patch(runner, worktree, PatchSource::Worktree, &paths)?;
+        let patch = build_patch(
+            &raw,
+            &selections.iter().collect::<Vec<_>>(),
+            PatchMode::Discard,
+        )?;
+        (patch.files, patch.hunks, patch.text.into_bytes())
+    };
+    if patch.is_empty() {
+        return Err(AppError::invalid_input(
+            "La sélection ne contient aucun changement.",
+        ));
+    }
+    let result = IndexResult {
+        files,
+        hunks,
+        patch_bytes: patch.len(),
+    };
+    Ok((result, patch))
+}
+
+pub fn apply_worktree_patch(
+    runner: &GitRunner,
+    worktree: &Path,
+    patch: &[u8],
+    reverse: bool,
+) -> Result<(), AppError> {
+    apply_patch_bytes(runner, worktree, patch, false, reverse)
 }
 
 /// Add an ignore pattern to the repository `.gitignore`.
@@ -860,11 +941,21 @@ fn apply_patch(
     cached: bool,
     reverse: bool,
 ) -> Result<(), AppError> {
+    apply_patch_bytes(runner, worktree, patch.as_bytes(), cached, reverse)
+}
+
+fn apply_patch_bytes(
+    runner: &GitRunner,
+    worktree: &Path,
+    patch: &[u8],
+    cached: bool,
+    reverse: bool,
+) -> Result<(), AppError> {
     let base = |check: bool| {
         let mut spec = CommandSpec::new(GitSubcommand::Apply, worktree)
             .arg("--recount")
             .arg("--whitespace=nowarn")
-            .stdin(StdinMode::Bytes(patch.as_bytes().to_vec()));
+            .stdin(StdinMode::Bytes(patch.to_vec()));
         if cached {
             spec = spec.arg("--cached");
         }

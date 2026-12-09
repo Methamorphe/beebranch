@@ -1,85 +1,125 @@
 .shell {
-  display: grid;
-  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr);
-  gap: 0;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
   min-height: 0;
-  height: 100%;
-  padding: 0;
   overflow: hidden;
+  background: var(--bg);
+}
+
+.body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: minmax(178px, 218px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
 
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 14px;
   min-height: 0;
-  padding: 14px 10px;
+  padding: 17px 10px;
   overflow: auto;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+}
+
+.group { display: flex; flex-direction: column; gap: 2px; }
+.group + .group { border-top: 1px solid var(--border); padding-top: 13px; }
+.groupTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 9px 5px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .tab {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 9px;
   width: 100%;
-  min-height: 36px;
-  padding: 8px 10px;
+  min-height: 35px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
   border-radius: var(--radius);
   color: var(--muted-strong);
   text-align: left;
   font-size: 13px;
 }
 
+.tab svg { flex: none; }
 .tab[aria-selected='true'] {
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
   color: var(--accent-text);
   background: var(--accent-soft);
-  font-weight: 600;
+  font-weight: 650;
 }
 
-.tab:hover:not(:disabled) {
+.tab:hover:not([aria-selected='true']) {
   color: var(--text);
   background: var(--surface-raised);
-}
-
-.tab[aria-selected='true']:hover:not(:disabled) {
-  background: var(--accent-soft);
 }
 
 .panel {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  padding: 18px 22px 28px;
+  padding: 21px 27px 30px;
 }
 
-@media (max-width: 700px) {
-  .shell {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
+.sectionHeading { margin-bottom: 19px; }
+.settingsContent { max-width: 930px; }
+.settingsContent > .settingCard + .settingCard { margin-top: 13px; }
+.sectionHeading h2 {
+  margin: 13px 0 0;
+  font-size: 27px;
+  font-weight: 650;
+  letter-spacing: -.025em;
+  line-height: 1.24;
+}
 
-  .nav {
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 4px;
-    padding: 8px 10px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
+.scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 33px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 650;
+}
 
-  .tab {
-    flex: none;
-    width: auto;
-    min-width: max-content;
-  }
+.repositoryName {
+  min-width: 0;
+  max-width: 100%;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.scope select { min-width: 0; max-width: 100%; margin-inline-start: 4px; }
+.empty { padding: 16px; border: 1px dashed var(--border); border-radius: var(--radius); color: var(--muted); }
+.settingCard { min-width: 0; padding: 0 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); overflow-wrap: anywhere; }
+.settingCard select { max-width: 100%; }
+.settingActions { display: flex; justify-content: flex-end; padding: 12px 0; }
 
-  .panel {
-    padding: 14px 12px 24px;
-  }
+@container (max-width: 620px) {
+  .body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .nav { grid-column: 1; grid-row: 1; gap: 6px; max-height: min(230px, 42vh); padding: 7px; border-inline-end: 0; border-bottom: 1px solid var(--border); }
+  .group { flex: none; flex-flow: row wrap; }
+  .group + .group { padding-top: 5px; }
+  .groupTitle { flex-basis: 100%; }
+  .tab { flex: none; width: auto; font-size: 12px; }
+  .panel { grid-column: 1; grid-row: 2; padding: 14px 12px 24px; }
 }
 
 .profiles { margin-top: 0; min-width: 0; padding-top: 0; border-top: 0; }

@@ -239,7 +239,11 @@ fn store_link(
         verified_at: beebranch_core::now_unix(),
     };
     state.store.set_repo_link(&link).map_err(store_error)?;
-    Ok(link)
+    Ok(state
+        .store
+        .repo_link_for_instance(repo_id, instance)
+        .map_err(store_error)?
+        .unwrap_or(link))
 }
 
 /// Resolve and store the GitLab project that owns `remote_urls`.
@@ -255,14 +259,14 @@ pub(crate) async fn ensure_repo_link(
     repo_id: &str,
     remote_urls: &[String],
 ) -> Result<Option<RepoLink>, AppError> {
+    let instance = instance_row(state)?;
     if let Some(link) = state
         .store
-        .repo_link_for(repo_id, "gitlab")
+        .repo_link_for_instance(repo_id, &instance.id)
         .map_err(store_error)?
     {
         return Ok(Some(link));
     }
-    let instance = instance_row(state)?;
     let Some(host) = instance_host(&instance) else {
         return Ok(None);
     };
@@ -366,9 +370,12 @@ pub fn gitlab_repo_link_get(
     state: State<'_, AppState>,
     repo_id: String,
 ) -> Result<Option<RepoLinkDto>, AppError> {
+    let Ok(instance) = instance_id(&state) else {
+        return Ok(None);
+    };
     let link = state
         .store
-        .repo_link_for(&repo_id, "gitlab")
+        .repo_link_for_instance(&repo_id, &instance)
         .map_err(store_error)?;
     Ok(link.map(|link| link_dto(&state, &link)))
 }
@@ -396,10 +403,10 @@ pub fn gitlab_repo_link_manual(
     Ok(link_dto(&state, &link))
 }
 
-fn linked_project(state: &AppState, repo_id: &str) -> Option<u64> {
+fn linked_project(state: &AppState, repo_id: &str, instance: &str) -> Option<u64> {
     state
         .store
-        .repo_link_for(repo_id, "gitlab")
+        .repo_link_for_instance(repo_id, instance)
         .ok()
         .flatten()
         .map(|link| link.project_id)
@@ -417,7 +424,7 @@ pub async fn gitlab_mr_page(
         input
             .repo_id
             .as_deref()
-            .and_then(|repo_id| linked_project(&state, repo_id))
+            .and_then(|repo_id| linked_project(&state, repo_id, &instance))
     });
     let query = MergeRequestsQuery {
         project_id,
@@ -484,9 +491,10 @@ pub async fn gitlab_mr_create(
             "les branches source et cible doivent être différentes".to_owned(),
         ));
     }
+    let instance = instance_id(&state)?;
     let project_id = input
         .project_id
-        .or_else(|| linked_project(&state, &input.repo_id))
+        .or_else(|| linked_project(&state, &input.repo_id, &instance))
         .ok_or_else(|| {
             AppError::new(
                 "gitlab.project_not_linked",
@@ -540,7 +548,6 @@ pub async fn gitlab_mr_create(
     }
 
     let client = client(&state)?;
-    let instance = instance_id(&state)?;
     let reviewer_ids = resolve_user_ids(&client, &input.reviewers).await?;
     let assignee_ids = resolve_user_ids(&client, &input.assignees).await?;
     let payload = CreateMergeRequest {

@@ -355,7 +355,8 @@ impl Store {
                  ON CONFLICT(repo_id, instance_id) DO UPDATE SET
                     project_id = excluded.project_id,
                     match_kind = excluded.match_kind,
-                    verified_at = excluded.verified_at",
+                    verified_at = excluded.verified_at
+                 WHERE repo_project_links.match_kind <> 'manual' OR excluded.match_kind = 'manual'",
                 params![
                     link.repo_id,
                     link.instance_id,
@@ -376,6 +377,33 @@ impl Store {
                      FROM repo_project_links WHERE repo_id = ?1
                      ORDER BY verified_at DESC LIMIT 1",
                     params![repo_id],
+                    |row| {
+                        Ok(RepoLink {
+                            repo_id: row.get(0)?,
+                            instance_id: row.get(1)?,
+                            project_id: id_from_i64(row.get(2)?),
+                            match_kind: row.get(3)?,
+                            verified_at: row.get(4)?,
+                        })
+                    },
+                )
+                .optional()
+                .map_err(StoreError::from)
+        })
+    }
+
+    /// Association for the exact forge account or organization selected by the user.
+    pub fn repo_link_for_instance(
+        &self,
+        repo_id: &str,
+        instance_id: &str,
+    ) -> Result<Option<RepoLink>, StoreError> {
+        self.with_connection(|connection| {
+            connection
+                .query_row(
+                    "SELECT repo_id, instance_id, project_id, match_kind, verified_at
+                     FROM repo_project_links WHERE repo_id = ?1 AND instance_id = ?2",
+                    params![repo_id, instance_id],
                     |row| {
                         Ok(RepoLink {
                             repo_id: row.get(0)?,
@@ -787,6 +815,51 @@ mod tests {
             store.external_id("gl_1", 7).unwrap().as_deref(),
             Some("proj/repo")
         );
+    }
+
+    #[test]
+    fn manual_links_are_isolated_by_instance_and_survive_discovery() {
+        let store = Store::open_in_memory().unwrap();
+        let first = instance();
+        let mut second = first.clone();
+        second.id = "gl_2".into();
+        second.base_url = "https://other.example.test".into();
+        second.api_url = "https://other.example.test/api/v4".into();
+        store.upsert_instance(&first).unwrap();
+        store.upsert_instance(&second).unwrap();
+        let mut link = RepoLink {
+            repo_id: "repo_1".into(),
+            instance_id: first.id.clone(),
+            project_id: 7,
+            match_kind: "manual".into(),
+            verified_at: 1,
+        };
+        store.set_repo_link(&link).unwrap();
+        link.project_id = 9;
+        link.match_kind = "url".into();
+        store.set_repo_link(&link).unwrap();
+        link.instance_id = second.id.clone();
+        store.set_repo_link(&link).unwrap();
+        assert_eq!(
+            store
+                .repo_link_for_instance("repo_1", &first.id)
+                .unwrap()
+                .unwrap()
+                .project_id,
+            7
+        );
+        assert_eq!(
+            store
+                .repo_link_for_instance("repo_1", &second.id)
+                .unwrap()
+                .unwrap()
+                .project_id,
+            9
+        );
+        assert!(store
+            .repo_link_for_instance("repo_2", &first.id)
+            .unwrap()
+            .is_none());
     }
 
     #[test]
