@@ -1948,7 +1948,7 @@ export function GraphCanvas({
           onClose={() => setPendingPick(null)}
         />
       ) : null}
-      {refHover ? <GraphRefPopover anchor={refHover} entries={refEntries} remoteUrls={remoteUrls} disabled={checkoutDisabled || !onCheckoutRef} elementRef={popupRef} onEnter={cancelRefClose} onLeave={() => { hoverBranch(null); closeRefSoon() }} onHoverRef={(raw) => { const entry = raw ? resolveGraphRef(raw, refEntries) : undefined; hoverBranch(isCheckoutableRef(entry) ? refHover.commit.sha : null) }} onCheckout={checkoutRef} onClose={() => { hoverBranch(null); setRefHover(null); canvasRef.current?.focus() }} /> : null}
+      {refHover ? <GraphRefPopover anchor={refHover} entries={refEntries} remoteUrls={remoteUrls} disabled={checkoutDisabled || !onCheckoutRef} elementRef={popupRef} onEnter={cancelRefClose} onLeave={() => { hoverBranch(null); closeRefSoon() }} onHoverRef={(raw) => { const entry = raw ? resolveGraphRef(raw, refEntries) : undefined; hoverBranch(isCheckoutableRef(entry) ? refHover.commit.sha : null) }} onCheckout={checkoutRef} onRefMenu={onRefContextMenu ? (entry, x, y) => { hoverBranch(null); setRefHover(null); onRefContextMenu(entry, x, y) } : undefined} onClose={() => { hoverBranch(null); setRefHover(null); canvasRef.current?.focus() }} /> : null}
       <span className={styles.srOnly} role="status" data-role="graph-selection">{selected ? commits.find((commit) => commit.sha === selected)?.subject : ''}</span>
     </div>
   )
