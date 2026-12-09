@@ -2,11 +2,10 @@ import { useEffect, useState } from 'react'
 import { LoaderCircle } from 'lucide-react'
 import type { RepoView, StashEntry, UndoEntry } from '../types/git'
 import { errorMessage, presentError } from '../ipc/client'
-import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetchAll, syncPush } from '../ipc/commands'
+import { branchCheckout, refsGet, stashCreate, stashList, stashPop, syncFetchAll, syncPull, syncPush } from '../ipc/commands'
 import { repositoryRemotes, splitTrackingUpstream } from '../lib/upstreamChoices'
 import { checkoutStashMessage } from '../lib/checkoutStash'
 import { PULL_STRATEGIES, savePullStrategy, usePullStrategy } from '../lib/pullStrategy'
-import { preparePull } from '../lib/reviewedPull'
 import { pullNotice } from '../lib/syncNotice'
 import { undoButtonLabel } from '../lib/undoLabel'
 import { isPushRejection, type PushRejection } from '../lib/pushRejection'
@@ -14,7 +13,7 @@ import { useI18n, type I18n } from '../i18n'
 import type { ViewId } from '../data/navigation'
 import { ActionMenu } from './ActionMenu'
 import { PipelineStatus } from './PipelineStatus'
-import { useCheckoutConfirm, useOperationConfirm, usePushConfirm, useStashPopConfirm } from './OperationConfirm'
+import { useCheckoutConfirm, usePushConfirm, useStashPopConfirm } from './OperationConfirm'
 import { PublishBranchBar, type PublishChoice, type PublishTarget } from './PublishBranchBar'
 import { ToolbarIcon } from './ToolbarIcon'
 import { useToastChannel, type ToastNotice } from './ui/Toasts'
@@ -52,16 +51,17 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
   const { t } = useI18n()
   const pullStrategy = usePullStrategy()
   const pullStrategyLabel = t(PULL_STRATEGIES.find(({ value }) => value === pullStrategy)!.labelKey)
-  const confirmOperation = useOperationConfirm()
   const confirmPush = usePushConfirm()
   const confirmCheckout = useCheckoutConfirm()
   const confirmStashPop = useStashPopConfirm()
   const [pending, setPending] = useState<string | null>(null)
   const setNotice = useToastChannel('repobar-notice', 'success')
+  const [headRef, setHeadRef] = useState<{ repoId: string; generation: number; oid?: string }>()
   const [branches, setBranches] = useState<string[]>([])
   const [publish, setPublish] = useState<{ repoId: string; target: PublishTarget } | null>(null)
   const [latestStash, setLatestStash] = useState<StashEntry | null>(null)
   const repoId = repo?.repo.repoId ?? null
+  const generation = repo?.generation ?? 0
   useEffect(() => {
     setLatestStash(null)
     setBranches([])
@@ -73,19 +73,20 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
     // Pop must not wait on refs: after a checkout the auto-stash is already
     // `stash@{0}`, and wiping the button until both queries finish made it
     // look dead.
-    void stashList(repoId)
+    void stashList(repoId, generation)
       .then((entries) => {
         if (!cancelled) setLatestStash(entries[0] ?? null)
       })
       .catch(() => undefined)
-    void refsGet(repoId)
+    void refsGet(repoId, generation)
       .then((refs) => {
         if (cancelled) return
+        setHeadRef({ repoId, generation, oid: refs.data.head?.oid })
         setBranches(refs.data.entries.filter((entry) => entry.kind === 'branch').map((entry) => entry.name))
       })
       .catch(() => undefined)
     return () => { cancelled = true }
-  }, [repoId, repo?.generation])
+  }, [repoId, generation])
   const head = repo?.state.head
   const upstream = head?.kind === 'branch' ? head.upstream : undefined
   const { remote, branch: remoteBranch } = splitTrackingUpstream(upstream) ?? { remote: 'origin', branch: '' }
@@ -157,17 +158,22 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
   }
   const sync = async (kind: 'pull' | 'push') => {
     if (!repoId || disabled) return
-    if (kind === 'pull' && !remoteBranch) {
-      onNavigate('sync')
+    if (kind === 'pull') {
+      if (head?.kind !== 'branch' || !remoteBranch) {
+        setNotice(null)
+        onError(t(head?.kind === 'branch' ? 'shell.repoBar.pullNoUpstream' : 'shell.palette.unavailable.upstream'))
+        return
+      }
+      onError(null)
+      await run('Pull', () => syncPull({
+        repoId, remote, branch: remoteBranch, strategy: pullStrategy, expectedLocalBranch: head.name,
+      }), ({ data }) => pullNotice(data))
       return
     }
-    if (kind === 'push') onError(null)
-    setPending(kind === 'push' ? 'Push' : 'Pull')
+    onError(null)
+    setPending('Push')
     try {
-      if (kind === 'pull') {
-        const execute = await preparePull({ repoId, remote, branch: remoteBranch, strategy: pullStrategy }, confirmOperation)
-        if (execute) await run('Pull', execute, (result) => result ? pullNotice(result.data) : null)
-      } else if (head?.kind !== 'branch') {
+      if (head?.kind !== 'branch') {
         onError(t(head?.kind === 'unborn' ? 'shell.repoBar.pushUnborn' : 'shell.repoBar.pushDetached'))
       } else if (!remoteBranch) {
         setNotice(null)
@@ -270,7 +276,13 @@ export function RepoBar({ repo, repos, busy, onActivate, onOpenDialog, onRefresh
       <button type="button" className={`${styles.action} ${styles.wideOnly}`} disabled={!repoId} aria-pressed={terminalDocked} title={t('shell.repoBar.terminalTitle')} onClick={onDockTerminal}><ToolbarIcon name="terminal" /><span>Terminal</span></button>
     </div>
     <div className={styles.utilities}>
-      <PipelineStatus repoId={repoId} generation={repo?.generation ?? 0} />
+      <PipelineStatus
+        key={repoId}
+        repoId={repoId}
+        generation={generation}
+        head={head}
+        headRef={headRef?.repoId === repoId && headRef.generation === generation ? headRef : undefined}
+      />
       <span className={styles.notice} role="status">{pending ? `${pending}…` : null}</span>
       <ActionMenu label={t('shell.repoBar.otherActions')} triggerClassName={styles.action} triggerContent={<><ToolbarIcon name="actions" /><span>{t('common.actions')}</span></>}>
         <button type="button" disabled={!repoId || busy || pending !== null || !undo || Boolean(undoBlocked)} title={undoBlocked ?? undefined} onClick={() => void run(t('shell.undo.pending'), onUndo, () => null)}>

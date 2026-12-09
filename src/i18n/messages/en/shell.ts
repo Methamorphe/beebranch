@@ -202,6 +202,7 @@ const messages = {
   'shell.repoBar.gitActions': 'Git actions',
   'shell.repoBar.fetchTitle': 'Fetch every remote',
   'shell.repoBar.pullTitle': 'Fetch and integrate the commits of the remote branch',
+  'shell.repoBar.pullNoUpstream': 'Set an upstream in the branch menu, then try Pull again.',
   'shell.repoBar.pushTitle': 'Send the commits of the current branch',
   'shell.repoBar.pushNoRemote': 'Add a remote in the Remote branches section, then click Push.',
   'shell.repoBar.pushUnborn': 'Create a first commit before publishing this branch.',

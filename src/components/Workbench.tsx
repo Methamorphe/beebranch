@@ -47,6 +47,7 @@ import {
   stashCreate,
   stashDrop,
   stashPop,
+  syncPull,
   syncPush,
   type CloneInput,
   type DiffRequest,
@@ -175,7 +176,6 @@ import { GraphCanvas } from './GraphCanvas'
 import { RecoveryPanel } from './RecoveryPanel'
 import { RepoStatus } from './RepoStatus'
 import { SearchPanel } from './SearchPanel'
-import { preparePull } from '../lib/reviewedPull'
 import { ConflictTargetStatus } from './ConflictTargetStatus'
 import { SquashDialog } from './SquashDialog'
 import { SyncPanel } from './SyncPanel'
@@ -468,7 +468,7 @@ export function Workbench({
   }, [toolDirty, onRegisterNavigationGuard, t])
   useEffect(() => {
     let cancelled = false
-    if (repoId) void stashList(repoId).then((entries) => { if (!cancelled) setStashEntries(entries) }).catch(() => undefined)
+    if (repoId) void stashList(repoId, generation).then((entries) => { if (!cancelled) setStashEntries(entries) }).catch(() => undefined)
     return () => { cancelled = true }
   }, [repoId, generation])
   const [rebaseBase, setRebaseBase] = useState('')
@@ -776,9 +776,13 @@ export function Workbench({
       setRefs(null)
       return
     }
-    void refsGet(repoId)
-      .then((result) => setRefs(result.data))
+    let cancelled = false
+    void refsGet(repoId, generation)
+      .then((result) => {
+        if (!cancelled) setRefs(result.data)
+      })
       .catch(() => undefined)
+    return () => { cancelled = true }
   }, [repoId, generation])
 
   useEffect(() => {
@@ -2415,12 +2419,6 @@ export function Workbench({
   const squashIntoCurrent = async (entry: RefEntry) => {
     const head = refs?.head?.oid
     if (!head || !currentBranch || rebaseBlocked) return
-    const confirmed = await confirmOperation({
-      title: t('workbench.squashMerge.title', { source: entry.name, target: currentBranch }),
-      operation: { kind: 'merge', source: entry.fullName, target: currentBranch },
-      confirmLabel: t('workbench.squashMerge.action'),
-    })
-    if (!confirmed) return
     setActionError(null)
     try {
       const { data } = await historySquashMerge({
@@ -3185,16 +3183,9 @@ export function Workbench({
             {action('cherry-pick', 'commit', t('workbench.menu.cherryPickCommit'), () => {
               const sha = contextMenu.commit.sha
               closeMenu()
-              void confirmOperation({
-                title: t('workbench.operationPreview.title.cherryPick.one', { count: 1 }),
-                confirmLabel: t('workbench.operationPreview.action.cherryPick'),
-                operation: { kind: 'cherryPick', shas: [sha] },
-              }).then((confirmed) => {
-                if (!confirmed) return
-                void runAction(t('workbench.notice.cherryPickDone'), () =>
-                  historyCherryPick(repoId, [sha]),
-                )
-              })
+              void runAction(t('workbench.notice.cherryPickDone'), () =>
+                historyCherryPick(repoId, [sha]),
+              )
             })}
             {currentBranch
               ? submenu(
@@ -3551,11 +3542,9 @@ export function Workbench({
                       setRefMenu(null)
                       const tracked = upstreamTarget(entry)
                       const remote = tracked?.remote ?? pushTarget(entry).remote
-                      void preparePull({ repoId, remote, branch: tracked?.branch ?? entry.name, strategy: 'ffOnly' }, confirmOperation)
-                        .then((execute) => {
-                          if (execute) void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), execute)
-                        })
-                        .catch((cause) => setActionError(presentError(cause)))
+                      void runAction(t('workbench.notice.pulledFastForward', { branch: entry.name }), () =>
+                        syncPull({ repoId, remote, branch: tracked?.branch ?? entry.name, strategy: 'ffOnly', expectedLocalBranch: entry.name }),
+                      )
                     })
                   : null}
                 {(() => {
@@ -3754,16 +3743,9 @@ export function Workbench({
             {action('cherry-pick', 'commit', t('workbench.menu.cherryPickCommit'), () => {
               const sha = refMenu.entry.targetOid
               setRefMenu(null)
-              void confirmOperation({
-                title: t('workbench.operationPreview.title.cherryPick.one', { count: 1 }),
-                confirmLabel: t('workbench.operationPreview.action.cherryPick'),
-                operation: { kind: 'cherryPick', shas: [sha] },
-              }).then((confirmed) => {
-                if (!confirmed) return
-                void runAction(t('workbench.notice.cherryPickDone'), () =>
-                  historyCherryPick(repoId, [sha]),
-                )
-              })
+              void runAction(t('workbench.notice.cherryPickDone'), () =>
+                historyCherryPick(repoId, [sha]),
+              )
             })}
             {currentBranch
               ? submenu(

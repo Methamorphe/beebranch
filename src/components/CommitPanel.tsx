@@ -116,7 +116,7 @@ export function CommitPanel({ repoId, generation, onMutated, onUndo, onCommitted
 
   useEffect(() => {
     let cancelled = false
-    void Promise.all([commitConfig(repoId), statusGet(repoId)])
+    void Promise.all([commitConfig(repoId), statusGet(repoId, undefined, false, generation)])
       .then(([configValue, statusValue]) => {
         if (!cancelled) {
           setConfig(configValue)

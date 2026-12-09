@@ -257,7 +257,7 @@ export function RepoStatus({
     let cancelled = false
     setLoading(true)
     setError(null)
-    void statusGet(repoId, undefined, includeIgnored)
+    void statusGet(repoId, undefined, includeIgnored, generation)
       .then((statusResult) => {
         if (cancelled) {
           return

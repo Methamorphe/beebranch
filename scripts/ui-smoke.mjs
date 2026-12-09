@@ -199,7 +199,26 @@ function mockScript(commits, rows, diffLines) {
       },
     }),
     status_get: () => ({ data: status, generation: 1 }),
-    refs_get: () => ({ data: refs, generation: 1 }),
+    refs_get: () => {
+      window.__refsReads = (window.__refsReads ?? 0) + 1
+      return { data: refs, generation: window.__generationOverride ?? 1 }
+    },
+    pipeline_overview: ({ repoId }) => {
+      if (repoId !== 'repo_demo') return null
+      window.__pipelineReads = (window.__pipelineReads ?? 0) + 1
+      const result = {
+        provider: 'gitlab', projectId: 1, projectPath: 'team/payment-platform',
+        projectName: 'payment-platform', projectWebUrl: 'https://gitlab.example.test/team/payment-platform',
+        branch: 'main', sha: commits[0].sha,
+        pipelines: [{ id: 1, status: 'success', sha: commits[0].sha }],
+      }
+      if (!window.__holdPipeline) return result
+      return new Promise((resolve) => {
+        window.__releasePipeline = (status) => resolve({
+          ...result, pipelines: [{ ...result.pipelines[0], status }],
+        })
+      })
+    },
     commit_get: (args) => ({
       data: { ...commit, summary: { ...commit.summary, sha: args.sha ?? commit.summary.sha } },
       generation: 1,
@@ -264,7 +283,10 @@ function mockScript(commits, rows, diffLines) {
       return null
     },
     tools_detect: () => ({ editors: [], terminals: [], diffTools: [], mergeTools: [], configured: [] }),
-    stash_list: () => [],
+    stash_list: () => {
+      window.__stashReads = (window.__stashReads ?? 0) + 1
+      return []
+    },
     worktree_list: () => ({ mainWorktree: '/tmp/beebranch-demo', entries: [
       { path: '/tmp/beebranch-demo', head: commits[0].sha, branch: 'main', bare: false, detached: false, main: true, changedFiles: 3, dirty: true },
       { path: '/tmp/beebranch-demo-hotfix', head: commits[3].sha, branch: 'fix/hotfix', bare: false, detached: false, main: false, changedFiles: 0, dirty: false },
@@ -817,9 +839,16 @@ try {
   // A filesystem change reported by the backend watcher must refresh the
   // cached repository state, so the local-modifications row appears without a
   // manual fetch.
+  const pipelineBadge = 'button[aria-label^="État des pipelines du dépôt"]'
+  const badgeLabel = `document.querySelector(${JSON.stringify(pipelineBadge)})?.textContent`
+  await waitFor(client, `${badgeLabel}?.includes('Succès')`, 'initial CI status')
+  const beforeReads = await evaluate(client, `({
+    refs: window.__refsReads, stashes: window.__stashReads, pipeline: window.__pipelineReads,
+  })`)
   const beforeStateCalls = await evaluate(client, `(() => {
     window.__worktreeOverride = { staged: 2, unstaged: 1, untracked: 0, conflicted: 0 }
     window.__generationOverride = 2
+    window.__holdPipeline = true
     const before = (window.__stateCalls ?? []).length
     window.__emitTauriEvent('repo://changed', {
       repoId: 'repo_demo', generation: 2, areas: ['worktree', 'state'],
@@ -831,6 +860,24 @@ try {
     `document.querySelector('[data-role="worktree"]')?.getAttribute('aria-label').includes('2 préparé(s) · 1 modifié(s) · 0 nouveau(x)')`,
     'worktree summary refresh without fetch',
   )
+  await waitFor(client, 'typeof window.__releasePipeline === "function"', 'CI refresh in flight')
+  const duringRefresh = await evaluate(client, `(() => {
+    const badge = document.querySelector(${JSON.stringify(pipelineBadge)})
+    if (!badge?.textContent.includes('Succès')) throw new Error('CI status disappeared during refresh')
+    badge.click()
+    return { refs: window.__refsReads, stashes: window.__stashReads, pipeline: window.__pipelineReads }
+  })()`)
+  for (const key of ['refs', 'stashes', 'pipeline']) {
+    if (duringRefresh[key] - beforeReads[key] !== 1) {
+      throw new Error(`Expected one ${key} read during refresh: ${JSON.stringify({ beforeReads, duringRefresh })}`)
+    }
+  }
+  await evaluate(client, `(() => {
+    window.__holdPipeline = false
+    window.__releasePipeline('running')
+  })()`)
+  await waitFor(client, `${badgeLabel}?.includes('En cours')`, 'updated CI status')
+  await evaluate(client, `document.querySelector(${JSON.stringify(pipelineBadge)})?.click()`)
   const afterStateCalls = await evaluate(client, `(window.__stateCalls ?? []).length`)
   if (afterStateCalls <= beforeStateCalls) {
     throw new Error(

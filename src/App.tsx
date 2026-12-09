@@ -56,6 +56,7 @@ import {
   stashList,
   syncFetchAll,
   syncInProgress,
+  syncPull,
   syncPush,
   undoApply,
   undoStatus,
@@ -67,7 +68,6 @@ import {
 } from './ipc/commands'
 import { useRepoEvents } from './hooks/useRepoEvents'
 import { usePullStrategy } from './lib/pullStrategy'
-import { preparePull } from './lib/reviewedPull'
 import { pullNotice } from './lib/syncNotice'
 import { useShortcuts } from './hooks/useShortcuts'
 import { useZoom } from './hooks/useZoom'
@@ -768,7 +768,7 @@ export default function App() {
       return
     }
     let cancelled = false
-    void stashList(repoId)
+    void stashList(repoId, generation)
       .then((entries) => {
         if (!cancelled) {
           setStashCount(entries.length)
@@ -1677,22 +1677,16 @@ export default function App() {
         label: t('shell.palette.pull'),
         group: t('shell.palette.group.git'),
         shortcut: displayShortcut(shortcuts.pull),
-        available: Boolean(repoId && repo?.state.head?.kind === 'branch' && repo.state.head.upstream),
+        available: Boolean(repoId && repo?.state.head?.kind === 'branch' && splitTrackingUpstream(repo.state.head.upstream)),
         contextual: graphContext,
         unavailableReason: t('shell.palette.unavailable.upstream'),
         run: () => {
-          if (!repoId || repo?.state.head?.kind !== 'branch' || !repo.state.head.upstream) {
-            return
-          }
-          const [remote, ...rest] = repo.state.head.upstream.split('/')
-          const branch = rest.join('/')
-          const confirm = confirmOperation.current
-          if (!confirm) return
-          void preparePull({ repoId, remote, branch, strategy: pullStrategy }, confirm)
-            .then(async (execute) => {
-              if (!execute) return
-              const result = await execute()
-              if (!result) return
+          const head = repo?.state.head
+          if (!repoId || head?.kind !== 'branch') return
+          const upstream = splitTrackingUpstream(head.upstream)
+          if (!upstream) return
+          void syncPull({ repoId, ...upstream, strategy: pullStrategy, expectedLocalBranch: head.name })
+            .then(async (result) => {
               setNotice(pullNotice(result.data))
               await refresh()
             })

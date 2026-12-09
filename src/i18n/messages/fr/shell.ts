@@ -202,6 +202,7 @@ const messages = {
   'shell.repoBar.gitActions': 'Actions Git',
   'shell.repoBar.fetchTitle': 'Récupérer toutes les remotes',
   'shell.repoBar.pullTitle': 'Récupérer et intégrer les commits de la branche distante',
+  'shell.repoBar.pullNoUpstream': 'Configurez une branche distante suivie dans le menu de la branche, puis relancez Pull.',
   'shell.repoBar.pushTitle': 'Envoyer les commits de la branche courante',
   'shell.repoBar.pushNoRemote': 'Ajoutez un remote dans la section Distantes de l’explorateur, puis cliquez sur Push.',
   'shell.repoBar.pushUnborn': 'Créez un premier commit avant de publier cette branche.',

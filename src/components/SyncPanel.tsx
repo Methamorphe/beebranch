@@ -7,6 +7,7 @@ import {
   statusGet,
   syncFetch,
   syncFetchAll,
+  syncPull,
   syncPush,
 } from '../ipc/commands'
 import { errorDetail, presentError, type PresentedError } from '../ipc/client'
@@ -21,7 +22,6 @@ import {
   saveAutoFetchMinutes,
 } from '../lib/autoFetch'
 import { useI18n } from '../i18n'
-import { preparePull } from '../lib/reviewedPull'
 import { PULL_STRATEGIES, savePullStrategy, usePullStrategy } from '../lib/pullStrategy'
 import type {
   OperationProgress,
@@ -32,7 +32,7 @@ import type {
   SyncOutcome,
 } from '../types/git'
 import { ConfirmBar } from './ConfirmBar'
-import { useOperationConfirm, usePushConfirm } from './OperationConfirm'
+import { usePushConfirm } from './OperationConfirm'
 import p2 from './p2.module.css'
 
 type Props = {
@@ -45,7 +45,6 @@ type Props = {
 
 export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Props) {
   const { t } = useI18n()
-  const confirmOperation = useOperationConfirm()
   const confirmPush = usePushConfirm()
   const [status, setStatus] = useState<StatusReport | null>(null)
   const [refs, setRefs] = useState<RefsSnapshot | null>(null)
@@ -164,15 +163,11 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
         onMutated()
         return
       }
-      const executePull = kind === 'pull'
-        ? await preparePull({ repoId, remote, branch, strategy }, confirmOperation)
-        : null
-      if (kind === 'pull' && !executePull) return
       const result =
         kind === 'fetch'
           ? await syncFetch(repoId, remote)
-          : executePull
-            ? await executePull()
+          : kind === 'pull'
+            ? await syncPull({ repoId, remote, branch, strategy, expectedLocalBranch: status?.branch.head })
             : await syncPush({
                 repoId,
                 remote,
@@ -181,7 +176,6 @@ export function SyncPanel({ repoId, generation, onMutated, onPushRejected }: Pro
                 force,
                 confirmation: force ? { acknowledged: true } : undefined,
               })
-      if (!result) return
       setOutcome(result.data)
       if (result.data.output) {
         setLog((current) => [...current, result.data.output])

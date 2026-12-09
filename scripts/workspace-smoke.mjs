@@ -59,6 +59,10 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
           unstaged:['local.txt'], collisions:window.__hardResetCollision ? ['build/cache'] : [], token:'reviewed-reset'}
       }
       if (command === 'history_hard_reset') return {data:null, generation:4}
+      if (command === 'history_cherry_pick') return { data:null, generation:4 }
+      if (command === 'sync_pull') {
+        return { data:{ kind:'pull', output:'', cancelled:false, headBefore:'aaaa', headAfter:'bbbb', behindUpstream:0 }, generation:4 }
+      }
       if (command === 'sync_push') {
         return { data:{ kind:'push', output:'', cancelled:false }, generation:4 }
       }
@@ -68,6 +72,9 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       }
       if (command === 'diff_get' && window.__workspaceSingleDiff) result.data.files = result.data.files.slice(0, 1)
       if (command === 'repo_refresh') result.generation = window.__workspaceRefresh = (window.__workspaceRefresh ?? 90) + 1
+      if (window.__withoutUpstream && ['repo_refresh', 'repo_get_state'].includes(command)) {
+        return { ...result, state:{ ...result.state, head:{ ...result.state.head, upstream:undefined } } }
+      }
       if (command === 'graph_page' && result.rows?.length) result.rows[0] = { ...result.rows[0], stash:'stash@{0}' }
       return result
     }
@@ -80,6 +87,30 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   if (!rowHeight) throw new Error('Repository workspace: canvas row height')
   await check('one-repository-explorer', `document.querySelectorAll('aside[aria-label="Explorateur du dépôt"]').length === 1`)
   await check('destination-rail', `document.querySelector('aside button[data-view="workspaces"]') !== null`)
+  const toolbarPull = `[...document.querySelectorAll('[aria-label="Actions Git"] button')].find((button) => button.textContent.trim() === 'Pull')`
+  const pullCalls = `window.__workspaceCalls.filter(([command]) => command === 'sync_pull')`
+  await waitFor(client, `${toolbarPull}?.disabled === false`, 'pull available')
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `${pullCalls}.length === 1 && ${toolbarPull}?.disabled === false`, 'direct pull')
+  await check('pull-runs-on-current-branch-without-confirmation', `(() => {
+    const { remote, branch, expectedLocalBranch } = ${pullCalls}[0][1].request
+    return remote === 'origin' && branch === 'main' && expectedLocalBranch === 'main'
+      && !document.querySelector('[role="alertdialog"]')
+      && document.querySelector('canvas') === window.__workspaceCanvas
+  })()`)
+
+  const refreshRepo = `document.querySelector('button[aria-label^="Rafraîchir l"]')`
+  await evaluate(client, `window.__withoutUpstream = true; ${refreshRepo}.click()`)
+  await waitFor(client, `${toolbarPull}?.disabled === false`, 'pull available without upstream')
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `document.body.innerText.includes('Configurez une branche distante suivie')`, 'missing upstream feedback')
+  await check('pull-without-upstream-keeps-toolbar-and-history', `
+    ${pullCalls}.length === 1 && Boolean(${toolbarPull})
+    && !document.querySelector('[role="alertdialog"]')
+    && document.querySelector('canvas') === window.__workspaceCanvas
+  `)
+  await evaluate(client, `window.__withoutUpstream = false; ${refreshRepo}.click()`)
+  await waitFor(client, `${toolbarPull}?.disabled === false`, 'repository refreshed with upstream')
   await check('no-extra-branch-panel', `!document.querySelector('#branch-list-panel')`)
   await check('repository-sections', `['local','remotes','tags','stash','worktrees','submodules','mrs','prs','search'].every((id) => document.querySelector('[data-repository-section="' + id + '"]')) && !document.querySelector('[data-repository-section="operations"]')`)
   await check('graph-fills-height', `document.querySelector('canvas').getBoundingClientRect().height > 600`)
@@ -342,16 +373,15 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     window.__pipelineInvoke = window.__TAURI_INTERNALS__.invoke
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === 'pipeline_overview') {
+        const { data: { head } } = await window.__pipelineInvoke('refs_get', args)
         return { provider:'gitlab', projectId:7, projectPath:'team/app', projectName:'app',
-          projectWebUrl:'https://gitlab.example.test/team/app', branch:'release/test',
-          sha:'9789562500000000000000000000000000000000',
-          pipelines:[{ id:2301, status:'pending', refName:'release/test',
-            sha:'9789562500000000000000000000000000000000',
+          projectWebUrl:'https://gitlab.example.test/team/app', branch:head.name, sha:head.oid,
+          pipelines:[{ id:2301, status:'pending', refName:head.name, sha:head.oid,
             webUrl:'https://gitlab.example.test/p/2301', detailedStatus:'pending' }] }
       }
       if (command === 'pipeline_recent') {
         return [
-          { id:2301, status:'running', refName:'release/test',
+          { id:2301, status:'running', refName:'main',
             sha:'9789562500000000000000000000000000000000',
             webUrl:'https://gitlab.example.test/p/2301', detailedStatus:'running' },
           { id:2300, status:'running', refName:'release/dev',
@@ -366,7 +396,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     window.__emitTauriEvent('repo://changed', { repoId:'repo_demo', generation:6, areas:['state'] })
     return true
   })()`)
-  await waitFor(client, `Boolean(document.querySelector('[aria-label^="État des pipelines du dépôt"]'))`, 'pipeline indicator')
+  await waitFor(client, `document.querySelector('[aria-label^="État des pipelines du dépôt"]')?.textContent.includes('En attente')`, 'pipeline indicator')
   await evaluate(client, `document.querySelector('[aria-label^="État des pipelines du dépôt"]').click()`)
   await waitFor(client, `Boolean(document.querySelector('[role="tablist"] [role="tab"]'))`, 'pipeline scopes')
   await check('pipeline-panel-scopes', `(() => {
@@ -377,7 +407,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await waitFor(client, `document.body.innerText.includes('#2300')`, 'repository pipelines')
   await check('pipeline-repository-lists-other-branches', `(() => {
     const text = document.querySelector('[role="tablist"]').parentElement.innerText
-    return text.includes('release/test') && text.includes('release/dev') && text.includes('#2300')
+    return text.includes('main') && text.includes('release/dev') && text.includes('#2300')
   })()`)
   await evaluate(client, `document.querySelector('[popover]:popover-open')?.hidePopover()`)
   await evaluate(client, `(() => { window.__TAURI_INTERNALS__.invoke = window.__pipelineInvoke; return true })()`)
@@ -587,6 +617,15 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await check('stale-fast-forward-does-not-run-merge', `window.__workspaceCalls.filter(([cmd,args]) =>
     cmd === 'branch_integration_start' && args.request.fastForward === 'only').length === 1`)
   await evaluate(client, `window.__workspaceFastForwardMoved = false`)
+
+  await openFeatureContext()
+  await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')]
+    .find((button) => button.textContent.trim() === 'Cherry-picker ce commit').click()`)
+  await waitFor(client, `window.__workspaceCalls.some(([command]) => command === 'history_cherry_pick')`, 'direct cherry-pick')
+  await check('single-cherry-pick-runs-without-confirmation', `
+    window.__workspaceCalls.find(([command]) => command === 'history_cherry_pick')?.[1].request.shas.length === 1
+    && !document.querySelector('[role="alertdialog"]')
+  `)
 
   const openHardReset = async () => {
     await openFeatureContext()
@@ -1231,44 +1270,23 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await delay(60)
   await check('error-toast-dismisses', `!document.querySelector('[data-toasts] [role="alert"]')`)
 
-  // Pull fetches before deciding, pins the reviewed commit and only asks
-  // when local commits would also be integrated.
+  // The chosen strategy applies directly, with Git reporting the result.
   await evaluate(client, `(() => {
-    window.__reviewedPullInvoke = window.__TAURI_INTERNALS__.invoke
-    window.__reviewedPullCalls = []
-    window.__reviewedPullDiverged = false
+    window.__beforePullInvoke = window.__TAURI_INTERNALS__.invoke
+    window.__strategyPullCalls = []
     window.__TAURI_INTERNALS__.invoke = (command, args) => {
-      if (command === 'sync_fetch') {
-        window.__reviewedPullCalls.push([command, args.request])
-        return Promise.resolve({})
-      }
-      if (command === 'operation_preview' && args.request.operation.kind === 'pull') {
-        window.__reviewedPullCalls.push([command, args.request.operation])
-        return Promise.resolve({
-          commits: 2, behind: window.__reviewedPullDiverged ? 1 : 0, files: 1,
-          additions: 2, deletions: 1, conflictCheck: 'clean', conflictedFiles: [],
-          stashesLocalChanges: true, upstreamMissing: false, pullFastForward: true,
-          pullHeads: { local: '1'.repeat(40), localBranch: 'main', remote: '2'.repeat(40) },
-        })
-      }
       if (command === 'sync_pull') {
-        window.__reviewedPullCalls.push([command, args.request])
+        window.__strategyPullCalls.push(args.request)
         return Promise.resolve({ data: { kind: 'pull', localChangesRestored: true } })
       }
-      return window.__reviewedPullInvoke(command, args)
+      return window.__beforePullInvoke(command, args)
     }
-    return true
   })()`)
-  const clickToolbarPull = `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Pull').click()`
-  await evaluate(client, clickToolbarPull)
-  await waitFor(client, `window.__reviewedPullCalls.some(([command]) => command === 'sync_pull')`, 'reviewed fast-forward pull')
-  await check('fast-forward-pull-fetches-and-pins-reviewed-commit', `(() => {
-    const calls = window.__reviewedPullCalls
-    return calls[0][0] === 'sync_fetch' && calls[1][0] === 'operation_preview'
-      && calls[2][1].expectedHeads.remote === '2'.repeat(40)
-      && calls[2][1].strategy === 'ffOnly'
-      && !document.querySelector('[role="alertdialog"]')
-  })()`)
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `window.__strategyPullCalls.length === 1 && ${toolbarPull}?.disabled === false`, 'pull with Git configuration')
+  await check('pull-uses-git-config-without-confirmation', `
+    window.__strategyPullCalls[0].strategy === 'auto' && !document.querySelector('[role="alertdialog"]')
+  `)
   await check('pull-split-defaults-to-git-config', `(() => {
     const arrow = document.querySelector('button[aria-label="Stratégie de pull · Suivre la configuration Git"]')
     return arrow?.previousElementSibling?.textContent.trim() === 'Pull' && arrow.textContent.trim() === ''
@@ -1282,18 +1300,16 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim().startsWith('Rebaser les commits locaux')).click()`)
   await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]') !== null`, 'rebase strategy preference')
   await check('pull-strategy-selection-only-saves-app-preference', `window.__preferenceStore['git.pullStrategy'] === 'rebase'
-    && window.__reviewedPullCalls.length === 3`)
-  await evaluate(client, 'window.__reviewedPullDiverged = true')
-  await evaluate(client, clickToolbarPull)
-  await waitFor(client, `document.querySelector('[role="alertdialog"]') !== null`, 'diverged pull confirmation')
-  await check('diverged-pull-awaits-confirmation', `window.__reviewedPullCalls.filter(([command]) => command === 'sync_pull').length === 1`)
-  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Pull').click()`)
-  await waitFor(client, `window.__reviewedPullCalls.some(([command, request]) => command === 'sync_pull' && request.strategy === 'rebase')`, 'pull uses selected strategy')
-  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]:not(:disabled)') !== null`, 'pull finished')
+    && window.__strategyPullCalls.length === 1`)
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `window.__strategyPullCalls.length === 2 && ${toolbarPull}?.disabled === false`, 'pull with rebase')
+  await check('pull-uses-rebase-without-confirmation', `
+    window.__strategyPullCalls[1].strategy === 'rebase' && !document.querySelector('[role="alertdialog"]')
+  `)
   await click('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]')
   await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim().startsWith('Suivre la configuration Git')).click()`)
   await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Suivre la configuration Git"]') !== null`, 'reset pull strategy')
-  await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__reviewedPullInvoke')
+  await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__beforePullInvoke')
 
   // Clicking a repository tab while settings are open leaves them for the graph.
   await click('button[aria-label="Profils et réglages"]')

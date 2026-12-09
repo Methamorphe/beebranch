@@ -135,15 +135,19 @@ export function repoClone(input: CloneInput): Promise<RepoView> {
   return call<RepoView>('repo_clone', { request: input })
 }
 
-export function repoClose(repoId: string): Promise<boolean> {
-  return call<boolean>('repo_close', { repoId })
+export async function repoClose(repoId: string): Promise<boolean> {
+  const closed = await call<boolean>('repo_close', { repoId })
+  if (closed) clearPipelineOverviews(repoId)
+  return closed
 }
 
-export function repoCloseChecked(
+export async function repoCloseChecked(
   repoId: string,
   confirmation?: { acknowledged: boolean },
 ): Promise<boolean> {
-  return call<boolean>('repo_close_checked', { repoId, confirmation })
+  const closed = await call<boolean>('repo_close_checked', { repoId, confirmation })
+  if (closed) clearPipelineOverviews(repoId)
+  return closed
 }
 
 export function repoListOpen(): Promise<RepoView['repo'][]> {
@@ -153,6 +157,20 @@ export function repoListOpen(): Promise<RepoView['repo'][]> {
 export function repoListRecent(limit = 20): Promise<RecentRepo[]> {
   return call<RecentRepo[]>('repo_list_recent', { limit })
 }
+
+// Share concurrent reads of the same snapshot. Keep generations in the key
+// so a refresh after a mutation cannot join a read started before it.
+function shareRead<T>(pending: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  const existing = pending.get(key)
+  if (existing) return existing
+  const result = read().finally(() => pending.delete(key))
+  pending.set(key, result)
+  return result
+}
+
+const pendingRefs = new Map<string, Promise<Generation<RefsSnapshot>>>()
+const pendingStatuses = new Map<string, Promise<Generation<StatusReport>>>()
+const pendingStashes = new Map<string, Promise<StashEntry[]>>()
 
 export function repoGetState(repoId: string): Promise<RepoView> {
   return call<RepoView>('repo_get_state', { repoId })
@@ -166,16 +184,21 @@ export function statusGet(
   repoId: string,
   maxEntries?: number,
   includeIgnored = false,
+  generation?: number,
 ): Promise<Generation<StatusReport>> {
-  return call<Generation<StatusReport>>('status_get', {
+  const read = () => call<Generation<StatusReport>>('status_get', {
     repoId,
     maxEntries,
     includeIgnored,
   })
+  return generation === undefined
+    ? read()
+    : shareRead(pendingStatuses, JSON.stringify([repoId, generation, maxEntries, includeIgnored]), read)
 }
 
-export function refsGet(repoId: string): Promise<Generation<RefsSnapshot>> {
-  return call<Generation<RefsSnapshot>>('refs_get', { repoId })
+export function refsGet(repoId: string, generation?: number): Promise<Generation<RefsSnapshot>> {
+  const read = () => call<Generation<RefsSnapshot>>('refs_get', { repoId })
+  return generation === undefined ? read() : shareRead(pendingRefs, JSON.stringify([repoId, generation]), read)
 }
 
 export function graphPage(
@@ -767,8 +790,9 @@ export function conflictMarkResolved(
   })
 }
 
-export function stashList(repoId: string): Promise<StashEntry[]> {
-  return call<StashEntry[]>('stash_list', { repoId })
+export function stashList(repoId: string, generation?: number): Promise<StashEntry[]> {
+  const read = () => call<StashEntry[]>('stash_list', { repoId })
+  return generation === undefined ? read() : shareRead(pendingStashes, JSON.stringify([repoId, generation]), read)
 }
 
 export function stashCreate(input: {
@@ -1615,9 +1639,43 @@ export function gitlabPipelineJobs(
   return call<JobsDto>('gitlab_pipeline_jobs', { input, pipelineId })
 }
 
+type PipelineRead = {
+  repoId: string
+  pending?: Promise<PipelineOverview | null>
+  recent?: { value: PipelineOverview; expiresAt: number }
+}
+const pipelineReads = new Map<string, PipelineRead>()
+const PIPELINE_REUSE_MS = 5_000
+
+function clearPipelineOverviews(repoId: string): void {
+  for (const [key, entry] of pipelineReads) {
+    if (entry.repoId === repoId) pipelineReads.delete(key)
+  }
+}
+
 /** CI state of the commit checked out in the repository, if a forge is linked. */
-export function pipelineOverview(repoId: string): Promise<PipelineOverview | null> {
-  return call<PipelineOverview | null>('pipeline_overview', { repoId })
+export function pipelineOverview(repoId: string, generation: number, force = false): Promise<PipelineOverview | null> {
+  const now = performance.now()
+  for (const [key, entry] of pipelineReads) {
+    if (!entry.pending && (!entry.recent || entry.recent.expiresAt <= now)) {
+      pipelineReads.delete(key)
+    }
+  }
+
+  const key = JSON.stringify([repoId, generation])
+  const entry: PipelineRead = pipelineReads.get(key) ?? { repoId }
+  if (entry.pending) return entry.pending
+  if (!force && entry.recent && entry.recent.expiresAt > now) {
+    return Promise.resolve(entry.recent.value)
+  }
+  entry.pending = call<PipelineOverview | null>('pipeline_overview', { repoId })
+    .then((value) => {
+      entry.recent = value ? { value, expiresAt: performance.now() + PIPELINE_REUSE_MS } : undefined
+      return value
+    })
+    .finally(() => { entry.pending = undefined })
+  pipelineReads.set(key, entry)
+  return entry.pending
 }
 
 /** Jobs of one pipeline (GitLab pipeline id or GitHub Actions run id). */
