@@ -71,7 +71,7 @@
 .worktreeRow:focus-visible { outline:2px solid var(--accent-text); outline-offset:-2px; }
 .wipRef { min-width:0; overflow:hidden; white-space:nowrap; }
 .wipRef > span { margin-left:10px; display:inline-flex; align-items:center; height:21px; padding:0 7px; border:1px solid var(--border-strong); border-radius:4px; color:var(--muted-strong); background:var(--bg); font:11px var(--mono); }
-.wipMarker { position:absolute; left:calc(var(--refs-width, 0px) + var(--graph-head-x, 50%) - 8px); top:50%; transform:translateY(-50%); display:grid; place-items:center; width:16px; height:16px; color:var(--graph-head-color, var(--accent-text)); }
+.wipMarker { position:absolute; left:calc(var(--refs-width, 0px) + var(--graph-wip-x, var(--graph-head-x, 50%)) - 8px); top:50%; transform:translateY(-50%); display:grid; place-items:center; width:16px; height:16px; color:var(--graph-head-color, var(--accent-text)); }
 .worktreeRow[data-active='true'] .wipMarker { color:var(--accent-text); }
 .wipMessage { grid-column:3 / -1; container:wip-message / inline-size; display:flex; align-items:center; gap:16px; min-width:0; overflow:hidden; padding:0 14px; white-space:nowrap; }
 .wipMessage strong { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; font-size:12px; font-weight:600; color:var(--text); }
