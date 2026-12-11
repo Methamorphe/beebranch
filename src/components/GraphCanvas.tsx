@@ -65,6 +65,7 @@ import {
   type LucideCanvasNode,
 } from '../lib/lucideCanvas'
 import { ToolbarIcon } from './ToolbarIcon'
+import { graphWipLane } from '../lib/graphWip'
 import styles from './GraphCanvas.module.css'
 
 export type MrBadge = {
@@ -440,7 +441,17 @@ export function GraphCanvas({
   const [viewportWidth, setViewportWidth] = useState(1000)
   const { locale, t } = useI18n()
   const [dateFormat, setDateFormat] = useState<GraphDateFormat>(getGraphDateFormat)
-  const maxLanes = useMemo(() => rows.reduce((max, row) => Math.max(max, row.laneCount), 1), [rows])
+  const headIndex = useMemo(() => commits.findIndex(isHeadCommit), [commits])
+  const hasWorktree = Boolean(worktreeRow)
+  /** Column of the working-tree marker, linked to HEAD by a dashed line. */
+  const wipLane = useMemo(
+    () => (hasWorktree ? graphWipLane(rows, headIndex, pin) : null),
+    [hasWorktree, rows, headIndex, pin],
+  )
+  const maxLanes = useMemo(
+    () => rows.reduce((max, row) => Math.max(max, row.laneCount), wipLane === null ? 1 : wipLane + 1),
+    [rows, wipLane],
+  )
   // Every visible ref of a commit, in draw order. Locals and remotes that
   // share a short name on the same commit fold into one pill: `develop`,
   // `origin/develop` and `gitlab/develop` are one branch, with a glyph per remote.
@@ -501,8 +512,7 @@ export function GraphCanvas({
   }, [commits, decorations])
   const laneLayout = useMemo(() => graphLaneLayout(layout, maxLanes), [layout, maxLanes])
   const headLane = useMemo(() => {
-    const found = commits.findIndex(isHeadCommit)
-    const index = found >= 0 ? found : 0
+    const index = headIndex >= 0 ? headIndex : 0
     const logical = rows[index]?.nodeLane ?? 0
     const palette = lanePalette(theme === 'light')
     return {
@@ -510,9 +520,10 @@ export function GraphCanvas({
       sha: commits[index]?.sha ?? '',
       logical,
       x: laneLayout.laneX(visualNodeLane(logical, index, pin)) - layout.refs,
+      wipX: laneLayout.laneX(wipLane ?? visualNodeLane(logical, index, pin)) - layout.refs,
       color: palette[logical % palette.length]!,
     }
-  }, [commits, rows, pin, laneLayout, layout.refs, theme])
+  }, [commits, rows, headIndex, wipLane, pin, laneLayout, layout.refs, theme])
   const maxColumn = (key: keyof GraphColumnWidths) => COLUMN_CEILINGS[key]
   const resizeColumn = (key: keyof GraphColumnWidths, value: number) => {
     onColumnWidthsChange?.(boundColumnWidths({ ...layout, [key]: value }))
@@ -875,6 +886,37 @@ export function GraphCanvas({
       }
     }
 
+    // 3b. Working-tree link: a dashed line from the WIP marker above the
+    // history down to HEAD. When a newer branch occupies HEAD's column, the
+    // marker sits in a free column and the line turns into HEAD on its row.
+    const headRow = rows[headIndex]
+    if (wipLane !== null && headRow) {
+      const headCenter = headIndex * ROW_HEIGHT - scrollTop + ROW_HEIGHT / 2
+      const headX = laneX(pin !== null && headIndex >= pin.row ? swapLane(headRow.nodeLane) : headRow.nodeLane)
+      const wipX = laneX(wipLane)
+      context.save()
+      context.beginPath()
+      context.rect(col.refs, 0, col.graph, height)
+      context.clip()
+      context.globalAlpha = 1
+      context.strokeStyle = laneColor(headRow.nodeLane)
+      context.lineWidth = 1.5
+      context.setLineDash([3, 3])
+      context.beginPath()
+      context.moveTo(wipX, -scrollTop)
+      if (wipX === headX) {
+        context.lineTo(wipX, headCenter)
+      } else {
+        const radius = corner(headX, wipX)
+        const sign = wipX > headX ? 1 : -1
+        context.lineTo(wipX, headCenter - radius)
+        context.arcTo(wipX, headCenter, wipX - sign * radius, headCenter, radius)
+        context.lineTo(headX, headCenter)
+      }
+      context.stroke()
+      context.restore()
+    }
+
     // 4. Commit nodes are drawn after every edge, so no line overpaints a dot.
     // The gap ring keeps the dot readable where a rail touches it and the HEAD
     // commit gets an accent ring.
@@ -1140,7 +1182,7 @@ export function GraphCanvas({
     for (const x of [col.refs, col.refs + col.graph, ...(col.author ? [width - col.author - col.date] : []), ...(col.date ? [width - col.date] : [])]) {
       if (x > 0) { context.beginPath(); context.moveTo(x + .5, 0); context.lineTo(x + .5, height); context.stroke() }
     }
-  }, [commits, rows, selected, findHits, mrBadges, picked, maxLanes, layout, decorations, closestBranches, pin, locale, dateFormat, branchFocus, contentWidth])
+  }, [commits, rows, selected, findHits, mrBadges, picked, maxLanes, layout, decorations, closestBranches, pin, locale, dateFormat, branchFocus, contentWidth, headIndex, wipLane])
 
   useLayoutEffect(() => {
     drawRef.current = draw
@@ -1797,7 +1839,7 @@ export function GraphCanvas({
   }
 
   return (
-    <div className={styles.wrap} style={{ '--refs-width': `${layout.refs}px`, '--graph-width': `${layout.graph}px`, '--graph-head-x': `${headLane.x}px`, '--graph-head-color': headLane.color, '--author-width': `${layout.author}px`, '--date-width': `${layout.date}px`, '--graph-content-width': `${contentWidth}px` } as React.CSSProperties}>
+    <div className={styles.wrap} style={{ '--refs-width': `${layout.refs}px`, '--graph-width': `${layout.graph}px`, '--graph-head-x': `${headLane.x}px`, '--graph-wip-x': `${headLane.wipX}px`, '--graph-head-color': headLane.color, '--author-width': `${layout.author}px`, '--date-width': `${layout.date}px`, '--graph-content-width': `${contentWidth}px` } as React.CSSProperties}>
       <div className={styles.headClip} ref={headClipRef} data-role="graph-head" onScroll={(event) => {
         const container = containerRef.current
         const left = event.currentTarget.scrollLeft
