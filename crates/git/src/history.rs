@@ -980,11 +980,36 @@ fn sequence_by_commits(
     let mut spec = CommandSpec::new(command, worktree)
         .arg("--no-edit")
         .capture_limits(output_limits());
+    let mut has_merge = false;
     for sha in shas {
         crate::log::validate_revision(sha)?;
+        has_merge = has_merge || is_merge_commit(runner, worktree, sha)?;
+    }
+    // A merge commit needs a mainline: the first parent is the branch the
+    // merge landed on, so its diff is what the merge brought in. Git accepts
+    // `-m` on ordinary commits too (2.21+), so a mixed selection still works.
+    if has_merge {
+        spec = spec.arg("-m").arg("1");
+    }
+    for sha in shas {
         spec = spec.arg(sha);
     }
     run_stateful(runner, worktree, spec)
+}
+
+/// Whether `sha` names a commit with more than one parent.
+pub(crate) fn is_merge_commit(
+    runner: &GitRunner,
+    worktree: &Path,
+    sha: &str,
+) -> Result<bool, AppError> {
+    let outcome = runner.run(
+        &CommandSpec::new(GitSubcommand::RevParse, worktree)
+            .arg("--verify")
+            .arg("--quiet")
+            .arg(format!("{sha}^2")),
+    )?;
+    Ok(outcome.success())
 }
 
 fn run_stateful(

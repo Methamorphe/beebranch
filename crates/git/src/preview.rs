@@ -391,6 +391,17 @@ fn diff_stats(
     Ok(numstat_totals(&outcome.stdout.text_lossy()))
 }
 
+/// Trees to compare for one commit. A merge commit is compared with its
+/// first parent, the side `cherry-pick -m 1` applies; `diff-tree` on the
+/// merge alone prints nothing.
+fn commit_trees(runner: &GitRunner, worktree: &Path, sha: &str) -> Result<Vec<String>, AppError> {
+    Ok(if crate::history::is_merge_commit(runner, worktree, sha)? {
+        vec![format!("{sha}^1"), sha.to_owned()]
+    } else {
+        vec![sha.to_owned()]
+    })
+}
+
 fn commit_stats(
     runner: &GitRunner,
     worktree: &Path,
@@ -403,7 +414,7 @@ fn commit_stats(
             .arg("-r")
             .arg("--root")
             .arg("--no-renames")
-            .arg(sha),
+            .args(commit_trees(runner, worktree, sha)?),
     )?;
     let outcome = outcome.ensure_success()?;
     Ok(numstat_totals(&outcome.stdout.text_lossy()))
@@ -417,7 +428,7 @@ fn changed_paths(runner: &GitRunner, worktree: &Path, sha: &str) -> Result<Vec<S
             .arg("-r")
             .arg("--root")
             .arg("--no-renames")
-            .arg(sha),
+            .args(commit_trees(runner, worktree, sha)?),
     )?;
     let outcome = outcome.ensure_success()?;
     Ok(outcome

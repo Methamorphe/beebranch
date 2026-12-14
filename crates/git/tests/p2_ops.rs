@@ -647,6 +647,71 @@ fn rebase_conflict_is_visible_and_abortable() {
     assert_eq!(subjects(&fixture), vec!["base", "A", "B", "other"]);
 }
 
+/// `main` holds `base`; `develop` merges `feature` (one file per commit) with
+/// a merge commit. Returns the merge sha and the sha of `develop`'s own commit.
+fn merge_commit_fixture() -> (Fixture, String, String) {
+    let fixture = Fixture::new();
+    fixture.commit("base.txt", "base\n", "base");
+    fixture.run(GitSubcommand::Switch, &["-c", "feature"], &[]);
+    fixture.commit("feature-a.txt", "a\n", "feature a");
+    fixture.commit("feature-b.txt", "b\n", "feature b");
+    fixture.switch("main");
+    fixture.run(GitSubcommand::Switch, &["-c", "develop"], &[]);
+    let own = fixture.commit("develop.txt", "d\n", "develop only");
+    fixture.run(
+        GitSubcommand::Merge,
+        &["--no-ff", "-m", "Merge feature", "feature"],
+        &[],
+    );
+    let merge = fixture.rev_parse(&["HEAD"]);
+    (fixture, merge, own)
+}
+
+#[test]
+fn cherry_pick_applies_a_merge_commit_against_its_first_parent() {
+    let (fixture, merge, own) = merge_commit_fixture();
+    fixture.switch("main");
+    let outcome = history::cherry_pick(fixture.runner(), fixture.path(), &[merge])
+        .expect("cherry-pick merge");
+    assert!(!outcome.conflicted);
+    assert!(outcome.state.operation.is_none());
+    assert_eq!(subjects(&fixture), vec!["base", "Merge feature"]);
+    assert!(fixture.path().join("feature-a.txt").exists());
+    assert!(fixture.path().join("feature-b.txt").exists());
+    assert!(!fixture.path().join("develop.txt").exists());
+    // A single parent: the pick is an ordinary commit, not a new merge.
+    assert_eq!(
+        fixture.rev_parse(&["HEAD^1"]),
+        fixture.rev_parse(&["main~1"])
+    );
+    let _ = own;
+}
+
+#[test]
+fn cherry_pick_accepts_a_selection_mixing_merge_and_ordinary_commits() {
+    let (fixture, merge, own) = merge_commit_fixture();
+    fixture.switch("main");
+    history::cherry_pick(fixture.runner(), fixture.path(), &[own, merge])
+        .expect("cherry-pick mixed selection");
+    assert_eq!(
+        subjects(&fixture),
+        vec!["base", "develop only", "Merge feature"]
+    );
+    assert!(fixture.path().join("develop.txt").exists());
+    assert!(fixture.path().join("feature-a.txt").exists());
+}
+
+#[test]
+fn revert_undoes_a_merge_commit() {
+    let (fixture, merge, _) = merge_commit_fixture();
+    let outcome =
+        history::revert(fixture.runner(), fixture.path(), &[merge]).expect("revert merge");
+    assert!(outcome.state.operation.is_none());
+    assert!(!fixture.path().join("feature-a.txt").exists());
+    assert!(!fixture.path().join("feature-b.txt").exists());
+    assert!(fixture.path().join("develop.txt").exists());
+}
+
 #[test]
 fn cherry_pick_conflict_can_be_aborted() {
     let fixture = Fixture::new();

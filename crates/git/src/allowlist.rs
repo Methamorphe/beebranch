@@ -677,6 +677,8 @@ impl GitSubcommand {
             Self::CherryPick | Self::Revert => {
                 const {
                     &[
+                        value("-m"),
+                        value("--mainline"),
                         flag("--continue"),
                         flag("--skip"),
                         flag("--abort"),
