@@ -220,6 +220,38 @@ fn cherry_pick_preview_counts_picked_commits() {
 }
 
 #[test]
+fn cherry_pick_preview_counts_a_merge_against_its_first_parent() {
+    let fixture = Fixture::new();
+    fixture.commit("base.txt", "base\n", "base");
+    fixture.run(GitSubcommand::Switch, &["-c", "feature"], &[]);
+    fixture.commit("a.txt", "a\n", "a");
+    fixture.commit("b.txt", "b\nb\n", "b");
+    fixture.switch("main");
+    fixture.run(GitSubcommand::Switch, &["-c", "develop"], &[]);
+    fixture.commit("d.txt", "d\n", "d");
+    fixture.run(
+        GitSubcommand::Merge,
+        &["--no-ff", "-m", "Merge feature", "feature"],
+        &[],
+    );
+    let merge = fixture.rev_parse(&["HEAD"]);
+    fixture.switch("main");
+
+    let discovery = fixture.discover();
+    let preview = preview::operation(
+        fixture.runner(),
+        &discovery,
+        &PreviewOperation::CherryPick { shas: vec![merge] },
+        merge_tree(&fixture),
+    )
+    .expect("preview");
+
+    assert_eq!(preview.commits, 1);
+    assert_eq!(preview.files, 2);
+    assert_eq!(preview.additions, 3);
+}
+
+#[test]
 fn push_preview_reports_a_missing_upstream() {
     let fixture = Fixture::new();
     fixture.commit("a.txt", "base\n", "base");

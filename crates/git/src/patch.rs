@@ -105,10 +105,19 @@ pub fn create(
     let mut spec = match source {
         PatchSource::Commit { sha, .. } => {
             crate::log::validate_revision(sha)?;
-            CommandSpec::new(GitSubcommand::Show, worktree)
-                .arg("--format=")
+            // `diff-tree` is plumbing: no colour, external diff or textconv.
+            // A merge is diffed against its first parent, as `cherry-pick -m 1`
+            // would apply it; `show` would print an unappliable combined diff.
+            let spec = CommandSpec::new(GitSubcommand::DiffTree, worktree)
                 .arg("--patch")
-                .arg(sha)
+                .arg("-r")
+                .arg("--root")
+                .arg("--no-commit-id");
+            if crate::history::is_merge_commit(runner, worktree, sha)? {
+                spec.arg(format!("{sha}^1")).arg(sha.as_str())
+            } else {
+                spec.arg(sha.as_str())
+            }
         }
         PatchSource::Range { base, target, .. } => {
             crate::log::validate_revision(base)?;
