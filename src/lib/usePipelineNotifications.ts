@@ -19,7 +19,7 @@ import {
 
 const REFRESH_MS = 30_000
 
-type OpenRepo = { repo: { repoId: string; name: string } }
+type OpenRepo = { generation: number; repo: { repoId: string; name: string } }
 
 let prepared: NotificationPermission | null = null
 
@@ -66,23 +66,27 @@ export async function announceNotificationsEnabled(title: string, body: string):
  */
 export function usePipelineFailureNotifications(repos: OpenRepo[]): void {
   const reposRef = useRef(repos)
-  reposRef.current = repos
+  useEffect(() => {
+    reposRef.current = repos
+  }, [repos])
   const { t } = useI18n()
   const seen = useRef(new Map<string, string>())
 
   useEffect(() => {
     let cancelled = false
     let timer = 0
-    const tick = async () => {
-      if (!pipelineNotifyEnabled()) return
+    let revision = 0
+    const isCurrent = (current: number) => !cancelled && revision === current && pipelineNotifyEnabled()
+    const tick = async (current: number) => {
       for (const entry of reposRef.current) {
+        if (!isCurrent(current)) return
         let overview = null
         try {
-          overview = await pipelineOverview(entry.repo.repoId)
+          overview = await pipelineOverview(entry.repo.repoId, entry.generation)
         } catch {
           continue
         }
-        if (!overview || cancelled) continue
+        if (!overview || !isCurrent(current)) continue
         const notices = collectPipelineFailures(
           entry.repo.repoId,
           entry.repo.name,
@@ -90,6 +94,7 @@ export function usePipelineFailureNotifications(repos: OpenRepo[]): void {
           seen.current,
         )
         for (const failure of notices) {
+          if (!isCurrent(current)) return
           try {
             await desktopNotify(t(pipelineFailureTitleKey()), pipelineFailureBody(failure, t))
           } catch {
@@ -100,21 +105,24 @@ export function usePipelineFailureNotifications(repos: OpenRepo[]): void {
       }
     }
     const arm = () => {
-      window.clearInterval(timer)
+      const current = ++revision
+      window.clearTimeout(timer)
+      const schedule = () => {
+        if (!isCurrent(current)) return
+        timer = window.setTimeout(() => void tick(current).then(schedule), REFRESH_MS)
+      }
       if (!pipelineNotifyEnabled()) return
       void (async () => {
         const allowed = await ensureNotificationPermission().catch(() => false)
-        if (cancelled || !allowed || !pipelineNotifyEnabled()) return
-        await tick()
-        if (cancelled) return
-        timer = window.setInterval(() => void tick(), REFRESH_MS)
+        if (!allowed || !isCurrent(current)) return
+        await tick(current)
+        schedule()
       })()
     }
     void preferenceGet(PIPELINE_NOTIFY_PREFERENCE)
       .then((raw) => {
         if (cancelled) return
         setPipelineNotifyEnabled(raw === '1')
-        arm()
       })
       .catch(() => undefined)
     const unsubscribe = onPipelineNotifyChanged(() => {
@@ -123,7 +131,7 @@ export function usePipelineFailureNotifications(repos: OpenRepo[]): void {
     })
     return () => {
       cancelled = true
-      window.clearInterval(timer)
+      window.clearTimeout(timer)
       unsubscribe()
     }
   }, [t])

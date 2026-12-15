@@ -92,6 +92,48 @@ pub struct NewUndoRecord<'a> {
 impl Store {
     /// Append a record, invalidating any redo branch, then enforce the bound.
     pub fn record_undo(&self, input: NewUndoRecord<'_>) -> Result<UndoRecord, StoreError> {
+        self.insert_undo(input, UndoState::Available)
+    }
+
+    /// Keep a durable recovery checkpoint before the worktree is changed.
+    pub fn prepare_discard_undo(&self, input: NewUndoRecord<'_>) -> Result<UndoRecord, StoreError> {
+        self.insert_undo(input, UndoState::Restoring)
+    }
+
+    pub fn complete_discard_undo(
+        &self,
+        id: &str,
+        after_json: &str,
+        undo_json: &str,
+        redo_json: &str,
+    ) -> Result<(), StoreError> {
+        self.with_connection(|connection| {
+            let count = connection.execute(
+                "UPDATE undo_records SET state = 'available', after_json = ?2,
+                    undo_json = ?3, redo_json = ?4, updated_at = ?5
+                 WHERE id = ?1 AND state = 'restoring' AND kind = 'discard.patch'",
+                params![
+                    id,
+                    after_json,
+                    undo_json,
+                    redo_json,
+                    beebranch_core::now_unix()
+                ],
+            )?;
+            if count != 1 {
+                return Err(StoreError::Invalid(
+                    "checkpoint d’abandon introuvable".to_owned(),
+                ));
+            }
+            Ok(())
+        })
+    }
+
+    fn insert_undo(
+        &self,
+        input: NewUndoRecord<'_>,
+        state: UndoState,
+    ) -> Result<UndoRecord, StoreError> {
         let now = beebranch_core::now_unix();
         let id = unique_id(now);
         self.with_connection(|connection| {
@@ -107,7 +149,7 @@ impl Store {
                 "INSERT INTO undo_records
                     (id, repo_id, position, kind, label, undo_json, redo_json,
                      before_json, after_json, touched_refs, state, created_at, updated_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 'available', ?11, ?11)",
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?12)",
                 params![
                     id,
                     input.repo_id,
@@ -119,11 +161,14 @@ impl Store {
                     input.before_json,
                     input.after_json,
                     input.touched_refs_json,
+                    state.as_str(),
                     now,
                 ],
             )?;
             transaction.execute(
-                "UPDATE undo_records SET state = 'evicted', updated_at = ?2
+                "UPDATE undo_records SET state = 'evicted', updated_at = ?2,
+                     undo_json = CASE WHEN kind = 'discard.patch' THEN '{}' ELSE undo_json END,
+                     redo_json = CASE WHEN kind = 'discard.patch' THEN NULL ELSE redo_json END
                  WHERE repo_id = ?1 AND state IN ('available', 'consumed')
                    AND id NOT IN (
                      SELECT id FROM undo_records WHERE repo_id = ?1
@@ -239,7 +284,9 @@ impl Store {
             connection.execute(
                 "UPDATE undo_records
                  SET state = ?2, step = ?3, command = ?4, detail = ?5,
-                     recovery_sha = ?6, updated_at = ?7
+                     recovery_sha = ?6, updated_at = ?7,
+                     undo_json = CASE WHEN kind = 'discard.patch' AND ?2 = 'evicted' THEN '{}' ELSE undo_json END,
+                     redo_json = CASE WHEN kind = 'discard.patch' AND ?2 = 'evicted' THEN NULL ELSE redo_json END
                  WHERE id = ?1",
                 params![
                     id,
@@ -324,7 +371,9 @@ fn evict_redo(
     now: i64,
 ) -> rusqlite::Result<usize> {
     connection.execute(
-        "UPDATE undo_records SET state = 'evicted', updated_at = ?2
+        "UPDATE undo_records SET state = 'evicted', updated_at = ?2,
+                     undo_json = CASE WHEN kind = 'discard.patch' THEN '{}' ELSE undo_json END,
+                     redo_json = CASE WHEN kind = 'discard.patch' THEN NULL ELSE redo_json END
          WHERE repo_id = ?1 AND state = 'consumed'",
         params![repo_id, now],
     )
@@ -363,6 +412,43 @@ fn map_record(row: &rusqlite::Row<'_>) -> rusqlite::Result<UndoRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn discard_checkpoint_survives_restart_and_erases_payload_on_eviction() {
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("undo.sqlite3");
+        let store = Store::open(&db_path).unwrap();
+        let entry = store
+            .prepare_discard_undo(NewUndoRecord {
+                repo_id: "repo",
+                kind: "discard.patch",
+                label: "discard",
+                undo_json: r#"{"encoded":"saved"}"#,
+                redo_json: None,
+                before_json: "{}",
+                after_json: "{}",
+                touched_refs_json: "[]",
+            })
+            .unwrap();
+        assert_eq!(entry.state, UndoState::Restoring);
+        assert!(store
+            .latest_undo("repo", UndoState::Available)
+            .unwrap()
+            .is_none());
+        drop(store);
+
+        let store = Store::open(&db_path).unwrap();
+        let interrupted = store.interrupt_restoring_undo().unwrap();
+        assert_eq!(interrupted[0].id, entry.id);
+        assert!(interrupted[0].undo_json.contains("saved"));
+        store
+            .set_undo_state(&entry.id, UndoState::Evicted, None, None, None, None)
+            .unwrap();
+        assert_eq!(
+            store.undo_record(&entry.id).unwrap().unwrap().undo_json,
+            "{}"
+        );
+    }
 
     fn record(store: &Store, repo: &str, kind: &str) -> UndoRecord {
         store

@@ -24,6 +24,29 @@
   background: var(--accent);
 }
 
+.handle[data-orientation='horizontal'] {
+  position: relative;
+  cursor: row-resize;
+}
+
+.handle[data-orientation='horizontal']::after {
+  top: 50%;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 1px;
+  transform: translateY(-50%);
+  transition: background var(--duration-fast) var(--ease-out), height var(--duration-fast) var(--ease-out);
+}
+
+.handle[data-orientation='horizontal']:hover::after,
+.handle[data-orientation='horizontal'][data-dragging='true']::after,
+.handle[data-orientation='horizontal']:focus-visible::after {
+  width: auto;
+  height: 2px;
+}
+
 .handle:focus-visible {
   outline: none;
 }

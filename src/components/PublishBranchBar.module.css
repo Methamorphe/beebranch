@@ -1,0 +1,34 @@
+.destination {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-block: 8px;
+}
+
+.destination code {
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.options {
+  border-top: 1px solid var(--border);
+  padding-block: 8px 4px;
+}
+
+.tracking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  color: var(--text);
+}
+
+.tracking input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+}

@@ -75,6 +75,9 @@ pub struct PullRequest {
     pub branch: String,
     #[serde(default)]
     pub strategy: Option<PullStrategy>,
+    #[serde(default)]
+    pub expected_heads: Option<beebranch_git::preview::PullHeads>,
+    pub expected_local_branch: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -83,6 +86,8 @@ pub struct PushCommandRequest {
     pub repo_id: String,
     pub remote: String,
     pub branch: String,
+    #[serde(default)]
+    pub source: Option<String>,
     #[serde(default)]
     pub set_upstream: bool,
     /// Explicit force push. Must be accompanied by an explicit confirmation.
@@ -259,7 +264,7 @@ async fn fetch_remote(
             let runner = &runner;
             let worktree = discovery.worktree()?;
             let context = beebranch_git::OperationContext::new(&owned_id, "fetch");
-            let command = sync::spawn_fetch(
+            let command = sync::spawn_fetch_all_branches(
                 runner,
                 worktree,
                 &owned_remote,
@@ -374,34 +379,63 @@ pub async fn sync_pull(
             let runner = &runner;
             let worktree = discovery.worktree()?;
             let context = beebranch_git::OperationContext::new(&operation_id, "pull");
+            if let Some(expected) = &request.expected_local_branch {
+                let current = beebranch_git::status::read_status(runner, worktree, Some(0))?.branch.head;
+                if current.as_deref() != Some(expected) {
+                    return Err(AppError::new("git.pull_preview_outdated", ErrorCategory::GitState,
+                        "La branche active a changé avant le pull."));
+                }
+            }
             let before = sync::branch_position(runner, worktree);
-            let command = sync::spawn_pull(
+            let (source, revision) = match &request.expected_heads {
+                Some(expected) => {
+                    let actual = beebranch_git::preview::pull_heads(runner, worktree, &request.remote, &request.branch);
+                    if actual.as_ref() != Some(expected) {
+                        return Err(AppError::new(
+                            "git.pull_preview_outdated",
+                            ErrorCategory::GitState,
+                            "Le dépôt a changé depuis l’aperçu du pull.",
+                        ));
+                    }
+                    // Fetch already ran before the preview. Integrate exactly
+                    // what was reviewed, even if the remote advances meanwhile.
+                    (".", expected.remote.as_str())
+                }
+                None => (request.remote.as_str(), request.branch.as_str()),
+            };
+            let mut outcome = sync::pull(
                 runner,
-                worktree,
-                &request.remote,
-                &request.branch,
+                discovery,
+                source,
+                revision,
                 request.strategy.unwrap_or(PullStrategy::Auto),
                 &context,
-                operation_progress(&app, &operation_id, &request.repo_id),
+                |spec| {
+                    let command = runner.spawn(
+                        spec,
+                        operation_progress(&app, &operation_id, &request.repo_id),
+                    )?;
+                    if let Ok(mut flags) = operations.lock() {
+                        flags.insert(
+                            operation_id.clone(),
+                            (request.repo_id.clone(), command.cancel_flag()),
+                        );
+                    }
+                    emit_operation(
+                        &app,
+                        "op://started",
+                        serde_json::json!({ "operationId": operation_id, "repoId": request.repo_id }),
+                    );
+                    let remote_check = || {
+                        sync::remote_branch_sha(runner, worktree, &request.remote, &request.branch)
+                    };
+                    let outcome = sync::finish(command, SyncKind::Pull, remote_check);
+                    if let Ok(mut flags) = operations.lock() {
+                        flags.remove(&operation_id);
+                    }
+                    outcome
+                },
             )?;
-            if let Ok(mut flags) = operations.lock() {
-                flags.insert(
-                    operation_id.clone(),
-                    (request.repo_id.clone(), command.cancel_flag()),
-                );
-            }
-            emit_operation(
-                &app,
-                "op://started",
-                serde_json::json!({ "operationId": operation_id, "repoId": request.repo_id }),
-            );
-            let remote_check =
-                || sync::remote_branch_sha(runner, worktree, &request.remote, &request.branch);
-            let outcome = sync::finish(command, SyncKind::Pull, remote_check);
-            if let Ok(mut flags) = operations.lock() {
-                flags.remove(&operation_id);
-            }
-            let mut outcome = outcome?;
             let after = sync::branch_position(runner, worktree);
             outcome.head_before = before.head;
             outcome.head_after = after.head;
@@ -507,10 +541,11 @@ pub async fn sync_push(
                 force_with_lease,
             };
             let context = beebranch_git::OperationContext::new(&operation_id, "push");
-            let command = sync::spawn_push(
+            let command = sync::spawn_push_from(
                 runner,
                 worktree,
                 &push,
+                request.source.as_deref(),
                 &context,
                 operation_progress(&app, &operation_id, &request.repo_id),
             )?;

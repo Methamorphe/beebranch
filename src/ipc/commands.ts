@@ -15,6 +15,7 @@ import type {
   GithubProject,
   GithubSession,
   GraphPage,
+  HardResetPreview,
   OperationPreview,
   TerminalOpened,
   OperationRecord,
@@ -73,21 +74,80 @@ export type CloneInput = {
   branch?: string
   depth?: number
   recurseSubmodules?: boolean
+  sparsePaths?: string[]
+}
+
+type SparseView = { enabled: boolean; rules: string[]; paths: string[] | null }
+type SparsePreview = { hiddenCount: number; examples: string[]; collisions: string[] }
+export type SparseUpdate = { kind: 'set'; paths: string[] } | { kind: 'reapply' | 'disable' }
+
+export function sparseView(repoId: string) {
+  return call<SparseView>('sparse_view', { repoId })
+}
+
+export function sparsePreview(repoId: string, paths: string[]) {
+  return call<SparsePreview>('sparse_preview', { repoId, paths })
+}
+
+export function sparseUpdate(repoId: string, update: SparseUpdate) {
+  return call<MutationResult<SparseView>>('sparse_update', { repoId, update })
+}
+
+export type GitflowCategory = 'feature' | 'release' | 'hotfix'
+export type GitflowSettings = { enabled: boolean; production: string; integration: string }
+export type GitflowPlan = {
+  source: string
+  sourceSha: string
+  steps: { branch: string; before: string; after?: string | null }[]
+  tag?: string | null
+}
+type GitflowView = {
+  settings: GitflowSettings
+  job?: { owner: string; plan: GitflowPlan; inFlight?: number | null; done: boolean; sourceDeleted: boolean } | null
+}
+export type GitflowAction =
+  | ({ kind: 'configure' } & GitflowSettings)
+  | { kind: 'start'; category: GitflowCategory; name: string }
+  | { kind: 'finish'; plan: GitflowPlan }
+  | { kind: 'resume' | 'closePlan' | 'deleteSource' }
+
+export function gitflowView(repoId: string) {
+  return call<GitflowView>('gitflow_view', { repoId })
+}
+
+export function gitflowPreview(repoId: string, source: string, tag: string) {
+  return call<GitflowPlan>('gitflow_preview', { repoId, source, tag })
+}
+
+export function gitflowRun(repoId: string, action: GitflowAction) {
+  return call<MutationResult<GitflowView>>('gitflow_run', { repoId, action })
+}
+
+export function gitExecutable() {
+  return call<{ configured?: string | null; active?: string | null; version?: string | null; fallback: boolean }>('git_executable')
+}
+
+export function saveGitExecutable(path: string | null) {
+  return call<string | null>('git_executable_save', { path })
 }
 
 export function repoClone(input: CloneInput): Promise<RepoView> {
   return call<RepoView>('repo_clone', { request: input })
 }
 
-export function repoClose(repoId: string): Promise<boolean> {
-  return call<boolean>('repo_close', { repoId })
+export async function repoClose(repoId: string): Promise<boolean> {
+  const closed = await call<boolean>('repo_close', { repoId })
+  if (closed) clearPipelineOverviews(repoId)
+  return closed
 }
 
-export function repoCloseChecked(
+export async function repoCloseChecked(
   repoId: string,
   confirmation?: { acknowledged: boolean },
 ): Promise<boolean> {
-  return call<boolean>('repo_close_checked', { repoId, confirmation })
+  const closed = await call<boolean>('repo_close_checked', { repoId, confirmation })
+  if (closed) clearPipelineOverviews(repoId)
+  return closed
 }
 
 export function repoListOpen(): Promise<RepoView['repo'][]> {
@@ -97,6 +157,20 @@ export function repoListOpen(): Promise<RepoView['repo'][]> {
 export function repoListRecent(limit = 20): Promise<RecentRepo[]> {
   return call<RecentRepo[]>('repo_list_recent', { limit })
 }
+
+// Share concurrent reads of the same snapshot. Keep generations in the key
+// so a refresh after a mutation cannot join a read started before it.
+function shareRead<T>(pending: Map<string, Promise<T>>, key: string, read: () => Promise<T>): Promise<T> {
+  const existing = pending.get(key)
+  if (existing) return existing
+  const result = read().finally(() => pending.delete(key))
+  pending.set(key, result)
+  return result
+}
+
+const pendingRefs = new Map<string, Promise<Generation<RefsSnapshot>>>()
+const pendingStatuses = new Map<string, Promise<Generation<StatusReport>>>()
+const pendingStashes = new Map<string, Promise<StashEntry[]>>()
 
 export function repoGetState(repoId: string): Promise<RepoView> {
   return call<RepoView>('repo_get_state', { repoId })
@@ -110,16 +184,21 @@ export function statusGet(
   repoId: string,
   maxEntries?: number,
   includeIgnored = false,
+  generation?: number,
 ): Promise<Generation<StatusReport>> {
-  return call<Generation<StatusReport>>('status_get', {
+  const read = () => call<Generation<StatusReport>>('status_get', {
     repoId,
     maxEntries,
     includeIgnored,
   })
+  return generation === undefined
+    ? read()
+    : shareRead(pendingStatuses, JSON.stringify([repoId, generation, maxEntries, includeIgnored]), read)
 }
 
-export function refsGet(repoId: string): Promise<Generation<RefsSnapshot>> {
-  return call<Generation<RefsSnapshot>>('refs_get', { repoId })
+export function refsGet(repoId: string, generation?: number): Promise<Generation<RefsSnapshot>> {
+  const read = () => call<Generation<RefsSnapshot>>('refs_get', { repoId })
+  return generation === undefined ? read() : shareRead(pendingRefs, JSON.stringify([repoId, generation]), read)
 }
 
 export function graphPage(
@@ -380,6 +459,43 @@ export function indexIgnore(
   })
 }
 
+export type CommitTemplateSettings = {
+  mode: 'git' | 'custom' | 'off'
+  text: string
+  stripComments: boolean
+}
+
+export function commitTemplate(repoId: string) {
+  return call<{ settings: CommitTemplateSettings; effective: string; unreadable: boolean }>(
+    'commit_template', { repoId },
+  )
+}
+
+export function saveCommitTemplate(repoId: string, settings: CommitTemplateSettings) {
+  return call<void>('commit_template_save', { repoId, settings })
+}
+
+export type RepositoryCommitSettings = {
+  hooksPath: string | null
+  signing: 'application' | 'git' | 'always' | 'never'
+}
+
+export type RepositoryCommitSettingsView = {
+  settings: RepositoryCommitSettings
+  gitHooksPath: string
+  gitSigning: boolean
+  applicationHooksPath: string | null
+  applicationSigning: boolean | null
+}
+
+export function repositoryCommitSettings(repoId: string): Promise<RepositoryCommitSettingsView> {
+  return call('repository_commit_settings', { repoId })
+}
+
+export function saveRepositoryCommitSettings(repoId: string, settings: RepositoryCommitSettings): Promise<void> {
+  return call('repository_commit_settings_save', { repoId, settings })
+}
+
 export function commitConfig(repoId: string): Promise<CommitConfigView> {
   return call<CommitConfigView>('commit_config', { repoId })
 }
@@ -528,6 +644,7 @@ export function branchIntegrationStart(input: {
   mode: IntegrationMode
   /** Merge behaviour; ignored by a rebase. Defaults to `auto`. */
   fastForward?: MergeFastForward
+  expected?: { sourceSha: string; targetSha: string }
   confirmation: Confirmation
 }): Promise<MutationResult<BranchIntegrationOutcome>> {
   return call<MutationResult<BranchIntegrationOutcome>>(
@@ -536,19 +653,36 @@ export function branchIntegrationStart(input: {
   )
 }
 
+const pendingSync = new Map<string, number>()
+
+export function syncInProgress(repoId: string): boolean {
+  return pendingSync.has(repoId)
+}
+
+async function trackSync<T>(repoId: string, run: () => Promise<T>): Promise<T> {
+  pendingSync.set(repoId, (pendingSync.get(repoId) ?? 0) + 1)
+  try {
+    return await run()
+  } finally {
+    const remaining = (pendingSync.get(repoId) ?? 1) - 1
+    if (remaining > 0) pendingSync.set(repoId, remaining)
+    else pendingSync.delete(repoId)
+  }
+}
+
 export function syncFetch(repoId: string, remote: string): Promise<MutationResult<SyncOutcome>> {
-  return call<MutationResult<SyncOutcome>>('sync_fetch', {
+  return trackSync(repoId, () => call<MutationResult<SyncOutcome>>('sync_fetch', {
     request: { repoId, remote },
-  })
+  }))
 }
 
 /** Fetch every remote; one failing remote does not abort the others. */
 export function syncFetchAll(
   repoId: string,
 ): Promise<MutationResult<RemoteFetchOutcome[]>> {
-  return call<MutationResult<RemoteFetchOutcome[]>>('sync_fetch_all', {
+  return trackSync(repoId, () => call<MutationResult<RemoteFetchOutcome[]>>('sync_fetch_all', {
     request: { repoId },
-  })
+  }))
 }
 
 export function syncPull(input: {
@@ -556,14 +690,17 @@ export function syncPull(input: {
   remote: string
   branch: string
   strategy?: PullStrategy
+  expectedHeads?: NonNullable<OperationPreview['pullHeads']>
+  expectedLocalBranch?: string
 }): Promise<MutationResult<SyncOutcome>> {
-  return call<MutationResult<SyncOutcome>>('sync_pull', { request: input })
+  return trackSync(input.repoId, () => call<MutationResult<SyncOutcome>>('sync_pull', { request: input }))
 }
 
 export function syncPush(input: {
   repoId: string
   remote: string
   branch: string
+  source?: string
   setUpstream?: boolean
   force?: boolean
   confirmation?: Confirmation
@@ -573,6 +710,22 @@ export function syncPush(input: {
 
 export function operationCancel(operationId: string): Promise<boolean> {
   return call<boolean>('operation_cancel', { request: { operationId } })
+}
+
+type ReviewedHistoryRequest = {
+  repoId: string
+  branch: string
+  head: string
+  otherRef: string
+  otherSha: string
+}
+
+export function historySquashMerge(request: ReviewedHistoryRequest) {
+  return call<MutationResult<HistoryOutcome>>('history_squash_merge', { request })
+}
+
+export function historyRebaseRange(request: ReviewedHistoryRequest & { selected: string[]; base: string }) {
+  return call<MutationResult<HistoryOutcome>>('history_rebase_range', { request })
 }
 
 export function historyMerge(input: {
@@ -598,6 +751,16 @@ export function historyReset(input: {
 }): Promise<MutationResult<HistoryOutcome>> {
   return call<MutationResult<HistoryOutcome>>('history_reset', {
     request: input,
+  })
+}
+
+export function historyHardResetPreview(repoId: string, revision: string): Promise<HardResetPreview> {
+  return call<HardResetPreview>('history_hard_reset_preview', { request: { repoId, revision } })
+}
+
+export function historyHardReset(repoId: string, revision: string, token: string): Promise<MutationResult<HistoryOutcome>> {
+  return call<MutationResult<HistoryOutcome>>('history_hard_reset', {
+    request: { repoId, revision, token, confirmation: { acknowledged: true } },
   })
 }
 
@@ -627,8 +790,9 @@ export function conflictMarkResolved(
   })
 }
 
-export function stashList(repoId: string): Promise<StashEntry[]> {
-  return call<StashEntry[]>('stash_list', { repoId })
+export function stashList(repoId: string, generation?: number): Promise<StashEntry[]> {
+  const read = () => call<StashEntry[]>('stash_list', { repoId })
+  return generation === undefined ? read() : shareRead(pendingStashes, JSON.stringify([repoId, generation]), read)
 }
 
 export function stashCreate(input: {
@@ -639,6 +803,20 @@ export function stashCreate(input: {
   paths?: string[]
 }): Promise<MutationResult<string>> {
   return call<MutationResult<string>>('stash_create', { request: input })
+}
+
+export function stashRename(repoId: string, sha: string, name: string): Promise<void> {
+  return call<void>('stash_rename', { repoId, sha, name })
+}
+
+export function stashFilePreview(repoId: string, sha: string, path: string) {
+  return call<{ path: string; collision: boolean; fingerprint: string | null }>(
+    'stash_file_preview', { repoId, sha, path },
+  )
+}
+
+export function stashRestoreFile(repoId: string, sha: string, path: string, fingerprint: string | null) {
+  return call<MutationResult<null>>('stash_restore_file', { repoId, sha, path, fingerprint })
 }
 
 export function stashApply(
@@ -800,6 +978,10 @@ export function undoStatus(repoId: string): Promise<UndoStatus> {
 
 export function undoList(repoId: string, limit = 50): Promise<UndoEntry[]> {
   return call<UndoEntry[]>('undo_list', { repoId, limit })
+}
+
+export function undoExportDiscard(id: string, path: string): Promise<void> {
+  return call<void>('undo_export_discard', { id, path })
 }
 
 export function undoFailed(limit = 50): Promise<UndoEntry[]> {
@@ -1263,6 +1445,7 @@ export function rebaseInteractive(input: {
   repoId: string
   upstream: string
   steps: RebaseStep[]
+  selected?: string[]
 }): Promise<MutationResult<HistoryOutcome>> {
   return call<MutationResult<HistoryOutcome>>('history_rebase_interactive', {
     request: input,
@@ -1456,9 +1639,43 @@ export function gitlabPipelineJobs(
   return call<JobsDto>('gitlab_pipeline_jobs', { input, pipelineId })
 }
 
+type PipelineRead = {
+  repoId: string
+  pending?: Promise<PipelineOverview | null>
+  recent?: { value: PipelineOverview; expiresAt: number }
+}
+const pipelineReads = new Map<string, PipelineRead>()
+const PIPELINE_REUSE_MS = 5_000
+
+function clearPipelineOverviews(repoId: string): void {
+  for (const [key, entry] of pipelineReads) {
+    if (entry.repoId === repoId) pipelineReads.delete(key)
+  }
+}
+
 /** CI state of the commit checked out in the repository, if a forge is linked. */
-export function pipelineOverview(repoId: string): Promise<PipelineOverview | null> {
-  return call<PipelineOverview | null>('pipeline_overview', { repoId })
+export function pipelineOverview(repoId: string, generation: number, force = false): Promise<PipelineOverview | null> {
+  const now = performance.now()
+  for (const [key, entry] of pipelineReads) {
+    if (!entry.pending && (!entry.recent || entry.recent.expiresAt <= now)) {
+      pipelineReads.delete(key)
+    }
+  }
+
+  const key = JSON.stringify([repoId, generation])
+  const entry: PipelineRead = pipelineReads.get(key) ?? { repoId }
+  if (entry.pending) return entry.pending
+  if (!force && entry.recent && entry.recent.expiresAt > now) {
+    return Promise.resolve(entry.recent.value)
+  }
+  entry.pending = call<PipelineOverview | null>('pipeline_overview', { repoId })
+    .then((value) => {
+      entry.recent = value ? { value, expiresAt: performance.now() + PIPELINE_REUSE_MS } : undefined
+      return value
+    })
+    .finally(() => { entry.pending = undefined })
+  pipelineReads.set(key, entry)
+  return entry.pending
 }
 
 /** Jobs of one pipeline (GitLab pipeline id or GitHub Actions run id). */

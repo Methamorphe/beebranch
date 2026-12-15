@@ -49,6 +49,7 @@ pub enum GitSubcommand {
     Revert,
     Reset,
     Stash,
+    SparseCheckout,
     Worktree,
     Submodule,
     Tag,
@@ -100,6 +101,7 @@ impl GitSubcommand {
             Self::Revert => "revert",
             Self::Reset => "reset",
             Self::Stash => "stash",
+            Self::SparseCheckout => "sparse-checkout",
             Self::Worktree => "worktree",
             Self::Submodule => "submodule",
             Self::Tag => "tag",
@@ -270,6 +272,8 @@ impl GitSubcommand {
             Self::LsFiles => {
                 const {
                     &[
+                        flag("-t"),
+                        flag("-v"),
                         flag("-z"),
                         flag("--error-unmatch"),
                         flag("--cached"),
@@ -306,6 +310,7 @@ impl GitSubcommand {
             Self::Clone => {
                 const {
                     &[
+                        flag("--sparse"),
                         flag("--progress"),
                         flag("--quiet"),
                         flag("--verbose"),
@@ -437,6 +442,10 @@ impl GitSubcommand {
                         flag("--name-only"),
                         flag("--numstat"),
                         flag("-z"),
+                        flag("--binary"),
+                        flag("--full-index"),
+                        inline("--src-prefix"),
+                        inline("--dst-prefix"),
                         flag("--no-renames"),
                         inline("--unified"),
                         value("-U"),
@@ -468,6 +477,7 @@ impl GitSubcommand {
             Self::Add => {
                 const {
                     &[
+                        flag("--refresh"),
                         flag("-A"),
                         flag("--all"),
                         flag("-u"),
@@ -585,6 +595,7 @@ impl GitSubcommand {
             Self::Fetch => {
                 const {
                     &[
+                        flag("--refmap="),
                         flag("--prune"),
                         flag("-p"),
                         flag("--progress"),
@@ -695,11 +706,13 @@ impl GitSubcommand {
                         flag("--soft"),
                         flag("--mixed"),
                         flag("--hard"),
+                        flag("--no-recurse-submodules"),
                         flag("--keep"),
                         flag("--merge"),
                     ]
                 }
             }
+            Self::SparseCheckout => const { &[flag("--no-cone"), flag("--stdin")] },
             Self::Stash => {
                 const {
                     &[

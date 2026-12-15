@@ -54,9 +54,27 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       if (command === 'branch_create') {
         return { data: { name: args.request.name, exists:false, current:true, merged:false, ahead:0, behind:0, worktreeDirty:false }, generation:4 }
       }
+      if (command === 'history_hard_reset_preview') {
+        return {branch:'main', target:args.request.revision, staged:['staged.txt'],
+          unstaged:['local.txt'], collisions:window.__hardResetCollision ? ['build/cache'] : [], token:'reviewed-reset'}
+      }
+      if (command === 'history_hard_reset') return {data:null, generation:4}
+      if (command === 'history_cherry_pick') return { data:null, generation:4 }
+      if (command === 'sync_pull') {
+        return { data:{ kind:'pull', output:'', cancelled:false, headBefore:'aaaa', headAfter:'bbbb', behindUpstream:0 }, generation:4 }
+      }
+      if (command === 'sync_push') {
+        return { data:{ kind:'push', output:'', cancelled:false }, generation:4 }
+      }
       const result = await original(command, args)
+      if (command === 'branch_integration_preview' && window.__workspaceFastForwardMoved) {
+        return { ...result, fastForward:false, behind:1 }
+      }
       if (command === 'diff_get' && window.__workspaceSingleDiff) result.data.files = result.data.files.slice(0, 1)
       if (command === 'repo_refresh') result.generation = window.__workspaceRefresh = (window.__workspaceRefresh ?? 90) + 1
+      if (window.__withoutUpstream && ['repo_refresh', 'repo_get_state'].includes(command)) {
+        return { ...result, state:{ ...result.state, head:{ ...result.state.head, upstream:undefined } } }
+      }
       if (command === 'graph_page' && result.rows?.length) result.rows[0] = { ...result.rows[0], stash:'stash@{0}' }
       return result
     }
@@ -69,6 +87,30 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   if (!rowHeight) throw new Error('Repository workspace: canvas row height')
   await check('one-repository-explorer', `document.querySelectorAll('aside[aria-label="Explorateur du dépôt"]').length === 1`)
   await check('destination-rail', `document.querySelector('aside button[data-view="workspaces"]') !== null`)
+  const toolbarPull = `[...document.querySelectorAll('[aria-label="Actions Git"] button')].find((button) => button.textContent.trim() === 'Pull')`
+  const pullCalls = `window.__workspaceCalls.filter(([command]) => command === 'sync_pull')`
+  await waitFor(client, `${toolbarPull}?.disabled === false`, 'pull available')
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `${pullCalls}.length === 1 && ${toolbarPull}?.disabled === false`, 'direct pull')
+  await check('pull-runs-on-current-branch-without-confirmation', `(() => {
+    const { remote, branch, expectedLocalBranch } = ${pullCalls}[0][1].request
+    return remote === 'origin' && branch === 'main' && expectedLocalBranch === 'main'
+      && !document.querySelector('[role="alertdialog"]')
+      && document.querySelector('canvas') === window.__workspaceCanvas
+  })()`)
+
+  const refreshRepo = `document.querySelector('button[aria-label^="Rafraîchir l"]')`
+  await evaluate(client, `window.__withoutUpstream = true; ${refreshRepo}.click()`)
+  await waitFor(client, `${toolbarPull}?.disabled === false`, 'pull available without upstream')
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `document.body.innerText.includes('Configurez une branche distante suivie')`, 'missing upstream feedback')
+  await check('pull-without-upstream-keeps-toolbar-and-history', `
+    ${pullCalls}.length === 1 && Boolean(${toolbarPull})
+    && !document.querySelector('[role="alertdialog"]')
+    && document.querySelector('canvas') === window.__workspaceCanvas
+  `)
+  await evaluate(client, `window.__withoutUpstream = false; ${refreshRepo}.click()`)
+  await waitFor(client, `${toolbarPull}?.disabled === false`, 'repository refreshed with upstream')
   await check('no-extra-branch-panel', `!document.querySelector('#branch-list-panel')`)
   await check('repository-sections', `['local','remotes','tags','stash','worktrees','submodules','mrs','prs','search'].every((id) => document.querySelector('[data-repository-section="' + id + '"]')) && !document.querySelector('[data-repository-section="operations"]')`)
   await check('graph-fills-height', `document.querySelector('canvas').getBoundingClientRect().height > 600`)
@@ -331,16 +373,15 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     window.__pipelineInvoke = window.__TAURI_INTERNALS__.invoke
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
       if (command === 'pipeline_overview') {
+        const { data: { head } } = await window.__pipelineInvoke('refs_get', args)
         return { provider:'gitlab', projectId:7, projectPath:'team/app', projectName:'app',
-          projectWebUrl:'https://gitlab.example.test/team/app', branch:'release/test',
-          sha:'9789562500000000000000000000000000000000',
-          pipelines:[{ id:2301, status:'pending', refName:'release/test',
-            sha:'9789562500000000000000000000000000000000',
+          projectWebUrl:'https://gitlab.example.test/team/app', branch:head.name, sha:head.oid,
+          pipelines:[{ id:2301, status:'pending', refName:head.name, sha:head.oid,
             webUrl:'https://gitlab.example.test/p/2301', detailedStatus:'pending' }] }
       }
       if (command === 'pipeline_recent') {
         return [
-          { id:2301, status:'running', refName:'release/test',
+          { id:2301, status:'running', refName:'main',
             sha:'9789562500000000000000000000000000000000',
             webUrl:'https://gitlab.example.test/p/2301', detailedStatus:'running' },
           { id:2300, status:'running', refName:'release/dev',
@@ -355,7 +396,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     window.__emitTauriEvent('repo://changed', { repoId:'repo_demo', generation:6, areas:['state'] })
     return true
   })()`)
-  await waitFor(client, `Boolean(document.querySelector('[aria-label^="État des pipelines du dépôt"]'))`, 'pipeline indicator')
+  await waitFor(client, `document.querySelector('[aria-label^="État des pipelines du dépôt"]')?.textContent.includes('En attente')`, 'pipeline indicator')
   await evaluate(client, `document.querySelector('[aria-label^="État des pipelines du dépôt"]').click()`)
   await waitFor(client, `Boolean(document.querySelector('[role="tablist"] [role="tab"]'))`, 'pipeline scopes')
   await check('pipeline-panel-scopes', `(() => {
@@ -366,7 +407,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await waitFor(client, `document.body.innerText.includes('#2300')`, 'repository pipelines')
   await check('pipeline-repository-lists-other-branches', `(() => {
     const text = document.querySelector('[role="tablist"]').parentElement.innerText
-    return text.includes('release/test') && text.includes('release/dev') && text.includes('#2300')
+    return text.includes('main') && text.includes('release/dev') && text.includes('#2300')
   })()`)
   await evaluate(client, `document.querySelector('[popover]:popover-open')?.hidePopover()`)
   await evaluate(client, `(() => { window.__TAURI_INTERNALS__.invoke = window.__pipelineInvoke; return true })()`)
@@ -546,6 +587,72 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       && call[1].request.confirmation.acknowledged === true && !document.querySelector('[role="alertdialog"]')
   })()`)
 
+  const openFeatureContext = async () => {
+    await evaluate(client, `(() => {
+      const row = document.querySelector('[data-repository-section="local"] [data-ref="refs/heads/feature"]')
+      row.dispatchEvent(new MouseEvent('contextmenu', {bubbles:true, cancelable:true, clientX:220, clientY:350}))
+    })()`)
+    await waitFor(client, `Boolean(document.querySelector('[role="menu"]'))`, 'feature context menu')
+  }
+  await openFeatureContext()
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'eligible context fast-forward')
+  await check('context-merge-targets-current-branch', `document.querySelector('[role="menu"]').innerText.includes('Fusionner feature dans main')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')].find((item) => item.textContent.trim() === 'Fusionner feature dans main').click()`)
+  await waitFor(client, `(window.__workspaceCalls ?? []).filter(([cmd,args]) => cmd === 'branch_integration_start' && args.request.mode === 'merge' && args.request.fastForward === 'never' && args.request.source === 'feature' && args.request.target === 'main').length === 2`, 'right-click merges into current branch')
+  await openFeatureContext()
+  await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')].find((item) => item.textContent.trim() === 'Rebaser main sur feature').click()`)
+  await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'reviewed context rebase')
+  await check('rebase-requires-review', `!window.__workspaceCalls.some(([cmd,args]) => cmd === 'branch_integration_start' && args.request.mode === 'rebase')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((item) => item.textContent.trim() === 'Rebaser').click()`)
+  await waitFor(client, `window.__workspaceCalls.some(([cmd,args]) => cmd === 'branch_integration_start' && args.request.mode === 'rebase' && args.request.source === 'main' && args.request.target === 'feature' && args.request.expected?.sourceSha && args.request.expected?.targetSha)`, 'rebase pins both reviewed tips')
+  await openFeatureContext()
+  await waitFor(client, `document.querySelector('[role="menu"]').innerText.includes('Avance rapide : main sur feature')`, 'fast-forward initially available')
+  await evaluate(client, `(() => {
+    window.__workspaceFastForwardMoved = true
+    const action = [...document.querySelectorAll('[role="menu"] button')]
+      .find((item) => item.textContent.includes('Avance rapide : main sur feature'))
+    action.click()
+  })()`)
+  await waitFor(client, `document.body.innerText.includes('L’avance rapide n’est plus possible')`, 'branches diverged after the menu opened')
+  await check('stale-fast-forward-does-not-run-merge', `window.__workspaceCalls.filter(([cmd,args]) =>
+    cmd === 'branch_integration_start' && args.request.fastForward === 'only').length === 1`)
+  await evaluate(client, `window.__workspaceFastForwardMoved = false`)
+
+  await openFeatureContext()
+  await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')]
+    .find((button) => button.textContent.trim() === 'Cherry-picker ce commit').click()`)
+  await waitFor(client, `window.__workspaceCalls.some(([command]) => command === 'history_cherry_pick')`, 'direct cherry-pick')
+  await check('single-cherry-pick-runs-without-confirmation', `
+    window.__workspaceCalls.find(([command]) => command === 'history_cherry_pick')?.[1].request.shas.length === 1
+    && !document.querySelector('[role="alertdialog"]')
+  `)
+
+  const openHardReset = async () => {
+    await openFeatureContext()
+    await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')]
+      .find((button) => button.textContent.includes('Réinitialiser main sur ce commit')).click()`)
+    await evaluate(client, `[...document.querySelectorAll('[role="menu"] button')]
+      .find((button) => button.textContent.includes('Hard — réinitialise')).click()`)
+    await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('staged.txt')`, 'hard reset preview')
+  }
+  await evaluate(client, 'window.__hardResetCollision = true')
+  await openHardReset()
+  await check('hard-reset-refuses-a-collision-before-confirmation', `(() => {
+    const dialog = document.querySelector('[role="alertdialog"]')
+    return dialog.innerText.includes('build/cache')
+      && [...dialog.querySelectorAll('button')].find((button) => button.textContent === 'Réinitialiser (hard)').disabled
+      && !window.__workspaceCalls.some(([command]) => command === 'history_hard_reset')
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')]
+    .find((button) => button.textContent === 'Annuler').click()`)
+  await evaluate(client, 'window.__hardResetCollision = false')
+  await openHardReset()
+  await check('hard-reset-requires-explicit-confirmation', `!window.__workspaceCalls.some(([command]) => command === 'history_hard_reset')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')]
+    .find((button) => button.textContent === 'Réinitialiser (hard)').click()`)
+  await waitFor(client, `window.__workspaceCalls.some(([command,args]) => command === 'history_hard_reset'
+    && args.request.token === 'reviewed-reset' && args.request.confirmation.acknowledged)`, 'apply reviewed hard reset')
+
   await click('[data-repository-section="stash"] button[aria-expanded]')
   await click('[data-stash="stash@{0}"]')
   await check('stash-selects-in-graph', `document.querySelector('[data-stash="stash@{0}"]').getAttribute('aria-current') === 'true' && !document.querySelector('[data-repository-tool="stash"], [data-central-editor]')`)
@@ -624,7 +731,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
 
   await click('[data-role="worktree"]')
   await waitFor(client, `document.querySelector('button[title="src/module-1.ts"]') !== null`, 'working files')
-  await check('worktree-single-click-opens-files', `document.querySelector('textarea[aria-label="Message de commit"]') !== null`)
+  await check('worktree-single-click-opens-files', `document.querySelector('input[aria-label="Résumé du commit"]') !== null`)
   await check('wip-message-not-editable-until-double-click', `!document.querySelector('[data-role="worktree"] input')`)
   await evaluate(client, `document.querySelector('[data-wip-draft]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
   await waitFor(client, `document.querySelector('[data-role="worktree"] input') !== null`, 'wip message field')
@@ -637,18 +744,18 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     return true
   })()`)
-  await check('wip-message-syncs-with-commit-panel', `document.querySelector('textarea[aria-label="Message de commit"]')?.value === 'Message depuis le graphe'`)
+  await check('wip-message-syncs-with-commit-panel', `document.querySelector('input[aria-label="Résumé du commit"]')?.value === 'Message depuis le graphe'`)
   await evaluate(client, `(() => {
-    const area = document.querySelector('textarea[aria-label="Message de commit"]')
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const area = document.querySelector('input[aria-label="Résumé du commit"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(area, 'Depuis le panneau')
     area.dispatchEvent(new Event('input', { bubbles: true }))
     return true
   })()`)
   await check('commit-panel-syncs-with-wip', `document.querySelector('[data-wip-draft]')?.textContent === 'Depuis le panneau'`)
   await evaluate(client, `(() => {
-    const area = document.querySelector('textarea[aria-label="Message de commit"]')
-    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+    const area = document.querySelector('input[aria-label="Résumé du commit"]')
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
     setter.call(area, '')
     area.dispatchEvent(new Event('input', { bubbles: true }))
     return true
@@ -693,6 +800,131 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await delay(60)
   await check('status-arrow-from-main-stays-in-list', `document.activeElement === document.querySelector('section[aria-label="À préparer"] button[title="src/module-2.ts"]') && document.activeElement?.id !== 'main-content'`)
   await screenshot('workspace-status-arrow-nav.png')
+
+  // Panel sections: each one collapses to its heading (its bulk action stays
+  // reachable), the boundary between two open sections moves with the
+  // keyboard, and both choices are remembered.
+  await click('section[aria-label="Prêts à committer"] button[aria-label="Replier Prêts à committer"]')
+  await waitFor(client, `document.querySelector('section[aria-label="Prêts à committer"]')?.dataset.collapsed === 'true'`, 'status section collapsed')
+  await check('status-section-collapses', `(() => {
+    const section = document.querySelector('section[aria-label="Prêts à committer"]')
+    return section.querySelector('button[title="src/module-3.ts"]') === null
+      && section.querySelector('button[aria-label="Déplier Prêts à committer"]')?.getAttribute('aria-expanded') === 'false'
+      && section.getBoundingClientRect().height < 48
+      && [...section.querySelectorAll('button')].some((button) => button.textContent.includes('Tout retirer'))
+  })()`)
+  await screenshot('workspace-status-section-collapsed.png')
+  await waitFor(client, `(window.__preferenceSets ?? []).some((entry) => entry.input?.key === 'ui.status.sections' && JSON.parse(entry.input.value).collapsed.index === true)`, 'status section preference saved')
+  await click('section[aria-label="Prêts à committer"] button[aria-label="Déplier Prêts à committer"]')
+  await waitFor(client, `document.querySelector('section[aria-label="Prêts à committer"] button[title="src/module-3.ts"]') !== null`, 'status section expanded')
+  const resizeHandle = '[role="separator"][aria-label="Redimensionner À préparer et Prêts à committer"]'
+  const stagingHeight = `document.querySelector('section[aria-label="À préparer"]').getBoundingClientRect().height`
+  await delay(120)
+  const heightBefore = await evaluate(client, stagingHeight)
+  await evaluate(client, `document.querySelector('${resizeHandle}').focus()`)
+  for (let i = 0; i < 4; i += 1) {
+    await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 })
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 8 })
+    await delay(60)
+  }
+  const sectionResize = { before: heightBefore, after: await evaluate(client, stagingHeight) }
+  results['status-section-resizes'] = sectionResize.after > sectionResize.before + 40
+  if (!results['status-section-resizes']) throw new Error('Repository workspace: status-section-resizes ' + JSON.stringify(sectionResize))
+  await screenshot('workspace-status-section-resized.png')
+  await evaluate(client, `document.querySelector('[role="separator"][aria-label="Redimensionner À préparer et Prêts à committer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
+  await check('status-commit-section', `document.querySelector('section[aria-label="Nouveau commit"] input[aria-label="Résumé du commit"]') !== null`)
+
+  // Space / Enter on a focused file row stage or unstage it (real CDP keys).
+  const pressKey = async (key, code, windowsVirtualKeyCode, modifiers = 0, text) => {
+    await client.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode, modifiers, text })
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode, modifiers })
+    await delay(120)
+  }
+  await evaluate(client, `window.__p1Calls = []; document.querySelector('section[aria-label="À préparer"] button[title="src/module-1.ts"]').focus()`)
+  await pressKey(' ', 'Space', 32, 0, ' ')
+  await waitFor(client, `(window.__p1Calls ?? []).some(([action, args]) => action === 'stage' && args.request.selections.some((item) => item.path === 'src/module-1.ts'))`, 'space stages the focused file')
+  await check('status-space-stages-file', 'true')
+  await evaluate(client, `window.__p1Calls = []; document.querySelector('section[aria-label="Prêts à committer"] button[title="src/module-3.ts"]').focus()`)
+  await pressKey('Enter', 'Enter', 13, 0, '\r')
+  await waitFor(client, `(window.__p1Calls ?? []).some(([action, args]) => action === 'unstage' && args.request.selections.some((item) => item.path === 'src/module-3.ts'))`, 'enter unstages the focused file')
+  await check('status-enter-unstages-file', 'true')
+  await check('status-folder-clips-start', `getComputedStyle(document.querySelector('section[aria-label="À préparer"] button[title="src/module-2.ts"] span')).direction === 'rtl'`)
+  // Commit type menu prefixes the subject and replaces an existing type.
+  const typeCommitDraft = (value) => evaluate(client, `(() => { const area = document.querySelector('input[aria-label="Résumé du commit"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(area, ${JSON.stringify(value)}); area.dispatchEvent(new Event('input', { bubbles: true })); return true })()`)
+  const pickCommitType = (type) => evaluate(client, `(() => {
+    const trigger = document.querySelector('button[aria-label="Type de commit (Conventional Commits)"]')
+    const menu = trigger && document.getElementById(trigger.getAttribute('popovertarget'))
+    const item = menu && [...menu.querySelectorAll('button')].find((button) => button.firstElementChild?.textContent === ${JSON.stringify(type)})
+    item?.click(); return Boolean(item)
+  })()`)
+  await click('button[aria-label="Type de commit (Conventional Commits)"]')
+  await check('commit-type-menu-uses-interface-font', `(() => {
+    const prefix = document.querySelector('[popover]:popover-open button span')
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
+    return Boolean(prefix && editor && getComputedStyle(prefix).fontFamily === getComputedStyle(editor).fontFamily)
+  })()`)
+  await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
+  await check('commit-publish-is-an-opt-in-beside-submit', `(() => {
+    const publish = [...document.querySelectorAll('label')].find((label) => /^(Pousser après le commit|Publier la branche après le commit)/.test(label.textContent.trim()))
+    const submit = document.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
+    return Boolean(publish && submit && !publish.querySelector('input').checked
+      && publish.parentElement === submit.parentElement)
+  })()`)
+  await click('button[aria-label="Options du commit"]')
+  await check('commit-options-open-in-popover', `document.querySelectorAll('[popover]:popover-open input[type="checkbox"]').length === 4`)
+  await screenshot('workspace-commit-options.png')
+  await evaluate(client, `document.querySelector('[popover]:popover-open').hidePopover()`)
+  await typeCommitDraft('ajouter le bouton HEAD')
+  await pickCommitType('feat')
+  await check('commit-type-prefixes-subject', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'feat: ajouter le bouton HEAD'`)
+  await pickCommitType('fix')
+  await check('commit-type-replaces-prefix', `document.querySelector('input[aria-label="Résumé du commit"]').value === 'fix: ajouter le bouton HEAD'`)
+  const descriptionHeight = `document.querySelector('textarea[aria-label="Description (facultative)"]').getBoundingClientRect().height`
+  await check('commit-description-has-more-room-at-desktop-size', `(${descriptionHeight}) >= 56`)
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 2400, height: 1600, deviceScaleFactor: 1, mobile: false,
+  })
+  await check('commit-section-height-is-capped-in-tall-windows', `(() => {
+    const section = document.querySelector('[data-section="commit"]')
+    const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
+    const bounds = section.getBoundingClientRect()
+    return bounds.height <= 238 && (${descriptionHeight}) >= 56 && submit.getBoundingClientRect().bottom <= bounds.bottom
+  })()`)
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 640, deviceScaleFactor: 1, mobile: false,
+  })
+  await delay(80)
+  await evaluate(client, `document.querySelector('input[aria-label="Résumé du commit"]').focus()`)
+  await pressKey('Tab', 'Tab', 9)
+  await waitFor(client, `document.activeElement?.matches('textarea[aria-label="Description (facultative)"]')`, 'narrow commit description focus')
+  await client.send('Input.insertText', { text: 'Explication sur petit écran.' })
+  await check('commit-description-editable-at-390', `(() => {
+    const subject = document.querySelector('input[aria-label="Résumé du commit"]')
+    const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
+    const bounds = body.getBoundingClientRect()
+    return subject.value === 'fix: ajouter le bouton HEAD' && body.value === 'Explication sur petit écran.'
+      && subject.parentElement === body.parentElement && bounds.height >= 36 && bounds.height <= 38 && bounds.left >= 0 && bounds.right <= innerWidth
+  })()`)
+  await check('commit-editor-and-action-visible-at-390', `(() => {
+    const editor = document.querySelector('input[aria-label="Résumé du commit"]')
+    const section = editor.closest('[data-section="commit"]')
+    const submit = section.querySelector('button[aria-keyshortcuts="Meta+Enter Control+Enter"]')
+    const visibleBottom = Math.min(innerHeight, section.getBoundingClientRect().bottom)
+    return section.getBoundingClientRect().height <= 174
+      && editor.getBoundingClientRect().top >= section.getBoundingClientRect().top
+      && submit.getBoundingClientRect().bottom <= visibleBottom
+  })()`)
+  await evaluate(client, `document.querySelectorAll('[data-toasts] button[aria-label="Fermer"]').forEach((button) => button.click())`)
+  await screenshot('workspace-commit-narrow.png')
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  await evaluate(client, `(() => {
+    const body = document.querySelector('textarea[aria-label="Description (facultative)"]')
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(body, '')
+    body.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await typeCommitDraft('')
   await screenshot('workspace-diff.png')
   await evaluate(client, `Array.from(document.querySelectorAll('button')).find((item) => item.textContent.trim() === 'Côte à côte')?.click()`)
   await delay(80)
@@ -779,11 +1011,12 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const dialog = document.querySelector('[role="alertdialog"]')
     return dialog.innerText.includes('Publier la branche feature')
       && dialog.innerText.includes('origin/feature')
-      && dialog.innerText.includes('upstream')
+      && dialog.innerText.includes('Tirer depuis cette branche par défaut')
       && !(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'feature')
   })()`)
+  await delay(175)
   await screenshot('workspace-publish-dialog.png')
-  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.includes('Pousser et créer origin/feature'))).click()`)
+  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche')).click()`)
   await waitFor(client, `(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'feature' && args.request.setUpstream === true)`, 'publish branch push')
   await waitFor(client, `document.querySelector('[role="alertdialog"]') === null`, 'publish dialog closed')
   await check('branch-publish-sets-upstream', `true`)
@@ -808,7 +1041,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
       && !(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'publish/inline')
   })()`)
   await screenshot('workspace-branch-created-publish.png')
-  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.includes('Pousser et créer origin/publish/inline'))).click()`)
+  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche')).click()`)
   await waitFor(client, `(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'publish/inline' && args.request.setUpstream === true)`, 'branch creation publish push')
 
   // A push Git can send as-is leaves nothing to decide: the summary bar only
@@ -836,7 +1069,24 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `(() => {
     window.__publishOriginalInvoke = window.__TAURI_INTERNALS__.invoke
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
+      if (command === 'remote_add') {
+        window.__originConfigured = args.request.name === 'origin'
+        return { data:[], generation:6 }
+      }
+      if (command === 'sync_push') {
+        window.__workspaceCalls.push([command, args])
+        if (window.__publishShouldFail) throw {
+          code:'auth.ssh_key', category:'auth', retryable:false, message:'La clé SSH a été refusée.',
+        }
+        await new Promise((resolve) => { window.__finishFirstPush = resolve })
+        return { data:{ kind:'push', output:'', cancelled:false }, generation:6 }
+      }
       const result = await window.__publishOriginalInvoke(command, args)
+      if (command === 'refs_get') {
+        return { ...result, data:{ ...result.data, remotes:[],
+          entries:result.data.entries.filter((entry) => entry.kind !== 'remoteBranch'),
+          remoteUrls:window.__originConfigured ? [{name:'origin', url:'https://example.test/empty.git', direction:'push'}] : [] } }
+      }
       if ((command === 'repo_get_state' || command === 'repo_refresh') && result?.state?.head?.kind === 'branch') {
         return { ...result, state:{ ...result.state, head:{ ...result.state.head, upstream: undefined } } }
       }
@@ -846,15 +1096,45 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     return true
   })()`)
   await delay(250)
-  await evaluate(client, `([...document.querySelectorAll('[aria-label="Actions Git"] button')].find((button) => button.textContent.trim() === 'Push')).click()`)
+  const toolbarPush = `[...document.querySelectorAll('[aria-label="Actions Git"] button')].find((button) => button.textContent.trim() === 'Push')`
+  await evaluate(client, `(${toolbarPush}).click()`)
+  await waitFor(client, `document.querySelector('[data-channel="app-error"]')?.textContent.includes('Ajoutez un remote')`, 'no remote gives a visible instruction')
+  await check('toolbar-push-without-remote-keeps-the-graph', `Boolean(${toolbarPush}) && !document.querySelector('[role="alertdialog"]')`)
+  await click('[data-channel="app-error"] button[aria-label="Fermer"]')
+  await click('[data-repository-section="remotes"] [data-add]')
+  await waitFor(client, `Boolean(document.querySelector('[role="dialog"] #remote-dialog-title'))`, 'add origin from the repository explorer')
+  await evaluate(client, `(() => {
+    const dialog = document.querySelector('[role="dialog"]')
+    const inputs = dialog.querySelectorAll('input')
+    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+    for (const [index, value] of ['origin', 'https://example.test/empty.git'].entries()) {
+      set.call(inputs[index], value)
+      inputs[index].dispatchEvent(new Event('input', { bubbles:true }))
+    }
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('[role="dialog"] button')].find((button) => button.textContent.trim() === 'Ajouter').click()`)
+  await waitFor(client, `window.__originConfigured && !document.querySelector('[role="dialog"] #remote-dialog-title')`, 'save an origin with no remote-tracking refs')
+  await evaluate(client, `(${toolbarPush}).click()`)
   await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'toolbar publish dialog')
   await check('toolbar-push-asks-to-publish', `(() => {
     const dialog = document.querySelector('[role="alertdialog"]')
     return dialog.innerText.includes('Publier la branche main')
       && dialog.innerText.includes('origin/main')
   })()`)
-  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.includes('Pousser et créer origin/main'))).click()`)
+  await delay(175)
+  await screenshot('workspace-first-push-after-origin.png')
+  await evaluate(client, `([...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche')).click()`)
+  await waitFor(client, `Boolean(window.__finishFirstPush) && document.querySelector('[role="alertdialog"][aria-busy="true"]') !== null`, 'publication stays visible during push')
+  await check('toolbar-publish-stays-visible-and-disables-repeat', `[...document.querySelectorAll('[role="alertdialog"] button')].every((button) => button.disabled) && (${toolbarPush}).disabled`)
+  await evaluate(client, `window.__finishFirstPush()`)
   await waitFor(client, `(window.__workspaceCalls ?? []).some(([command, args]) => command === 'sync_push' && args.request.branch === 'main' && args.request.setUpstream === true)`, 'toolbar publish push')
+  await waitFor(client, `!document.querySelector('[role="alertdialog"]') && document.querySelector('[data-channel="repobar-notice"]')?.textContent.includes('Branche main poussée vers origin')`, 'toolbar publish reports success')
+  await evaluate(client, `window.__publishShouldFail = true; (${toolbarPush}).click()`)
+  await waitFor(client, `Boolean(document.querySelector('[role="alertdialog"]'))`, 'retry publication target')
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Publier la branche').click()`)
+  await waitFor(client, `!document.querySelector('[role="alertdialog"]') && document.querySelector('[data-channel="app-error"]')?.textContent.includes('La clé SSH a été refusée')`, 'toolbar publish reports a failed push')
+  await check('toolbar-publish-failure-keeps-the-graph', `Boolean(${toolbarPush})`)
+  await click('[data-channel="app-error"] button[aria-label="Fermer"]')
   await evaluate(client, `(() => {
     window.__TAURI_INTERNALS__.invoke = window.__publishOriginalInvoke
     window.__emitTauriEvent('repo://changed', { repoId:'repo_demo', generation:5, areas:['state'] })
@@ -863,18 +1143,20 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await delay(200)
 
   // The subject counter watches the first line only and warns past 72 chars.
-  const setCommitMessage = (value) => evaluate(client, `(() => {
-    const editor = document.querySelector('textarea[aria-label="Message de commit"]')
-    if (!editor) return false
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, ${JSON.stringify(value)})
-    editor.dispatchEvent(new Event('input', { bubbles: true }))
-    return true
-  })()`)
+  const setCommitMessage = async (subject, body = '') => {
+    const changed = await typeCommitDraft(subject)
+    await evaluate(client, `(() => {
+      const field = document.querySelector('textarea[aria-label="Description (facultative)"]')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(body)})
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })()`)
+    return changed
+  }
   const readCounter = () => evaluate(client, `(() => {
     const counter = document.querySelector('[data-role="commit-subject-counter"]')
     return counter ? { text: counter.textContent.trim(), over: counter.dataset.over !== undefined, color: getComputedStyle(counter).color } : null
   })()`)
-  if (!(await setCommitMessage('x'.repeat(43) + '\n\nCorps libre, sans limite de longueur.'))) {
+  if (!(await setCommitMessage('x'.repeat(43), 'Corps libre, sans limite de longueur.'))) {
     throw new Error('commit composer missing for the subject counter')
   }
   const assertCounter = (name, value, detail) => {
@@ -893,21 +1175,47 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await setCommitMessage('')
 
   await evaluate(client, `(() => {
-    window.__operationOverride = { kind:'merge' }; window.__conflictsOverride = { files:['src/main.rs'] }
+    window.__operationOverride = { kind:'merge' }; window.__conflictsOverride = { files:['src/main.rs', 'src/lib.rs'] }
     window.__generationOverride = 6
     window.__emitTauriEvent('repo://changed', { repoId:'repo_demo', generation:6, areas:['state'] })
     return true
   })()`)
   await waitFor(client, `document.body.innerText.includes('Opération en cours :')`, 'merge conflict state')
   await evaluate(client, `Array.from(document.querySelectorAll('main button')).find((button) => button.textContent.trim() === 'Résoudre').click()`)
-  await waitFor(client, `document.querySelector('[data-central-editor] input, [data-central-editor] textarea') !== null`, 'central conflict editor')
-  await waitFor(client, `document.querySelector('[aria-label="Résoudre les conflits par région"]') !== null`, 'conflict regions')
-  await check('conflict-region-listed', `document.querySelector('[aria-label="Résoudre les conflits par région"] [data-region="0"]') !== null`)
-  await evaluate(client, `Array.from(document.querySelectorAll('[aria-label="Résoudre les conflits par région"] button')).find((button) => button.getAttribute('aria-label') === 'Garder theirs').click()`)
-  await check('conflict-region-choice-writes-marker-free-result', `[...document.querySelectorAll('[data-kind="focus"] code')].map((node) => node.textContent).join('\\n').trimEnd() === 'theirs'`)
+  await waitFor(client, `document.querySelector('[data-central-editor] [aria-label="Résoudre les conflits par région"]') !== null`, 'central conflict regions')
+  await check('conflict-inspector-on-right', `(() => {
+    const editor = document.querySelector('[data-central-editor]').getBoundingClientRect()
+    const files = document.querySelector('#conflict-files').getBoundingClientRect()
+    return files.width > 0 && files.left >= editor.right - 1
+  })()`)
+  await click('[data-region="0"] input[aria-label*="theirs"]')
+  await check('conflict-line-choice-writes-marker-free-result', `document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
+  await click('[data-conflict-path="src/lib.rs"]')
+  await waitFor(client, `document.querySelector('[data-conflict-path="src/lib.rs"][aria-current="true"]') !== null`, 'second conflict')
+  await click('[data-conflict-path="src/main.rs"]')
+  await waitFor(client, `document.querySelector('[data-region="0"] input[aria-label*="theirs"]:checked:not(:disabled)') !== null`, 'conflict draft restored')
+  await click('#conflict-files button[data-kind="close"]')
+  await check('closing-files-keeps-draft-and-editor', `document.querySelector('#conflict-files').getBoundingClientRect().width === 0 && document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
+  await click('[aria-controls="conflict-files"]')
+  await check('files-reopen-with-selection', `document.querySelector('#conflict-files').getBoundingClientRect().width > 0 && document.querySelector('[data-conflict-path="src/main.rs"][aria-current="true"]') !== null`)
   await check('conflicts-replace-center', `document.querySelector('canvas').closest('[hidden]') !== null && !document.querySelector('[class*="historyTool"]')`)
   await screenshot('workspace-conflicts.png')
-  await click('button[aria-label="Fermer le panneau et revenir à l’arbre"]')
+  await evaluate(client, `(() => {
+    const confirm = window.confirm
+    const close = document.querySelector('[data-central-close]')
+    try {
+      window.confirm = () => false
+      close.click()
+    } finally { window.confirm = confirm }
+  })()`)
+  await check('canceling-close-keeps-conflict-draft', `document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
+  await evaluate(client, `(() => {
+    const confirm = window.confirm
+    try {
+      window.confirm = () => true
+      document.querySelector('[data-central-close]').click()
+    } finally { window.confirm = confirm }
+  })()`)
   await check('closing-conflicts-restores-graph', `document.querySelector('canvas') === window.__workspaceCanvas && !document.querySelector('[data-central-editor]')`)
   await check('operation-shown-once', `Array.from(document.querySelectorAll('body *')).filter((element) => element.children.length === 0 && /Opération en cours|opération : merge|Opération : merge/.test(element.textContent) && element.getBoundingClientRect().width > 2).length === 1`)
 
@@ -949,7 +1257,7 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   // A failed action reports through a dismissible toast carrying its remediation.
   await evaluate(client, `(() => {
     window.__toastInvoke = window.__TAURI_INTERNALS__.invoke
-    window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'sync_fetch'
+    window.__TAURI_INTERNALS__.invoke = (command, args) => command === 'sync_fetch_all'
       ? Promise.reject({ code:'auth.failed', category:'auth', message:'L\\'authentification Git a échoué.', remediation:'Vérifiez le token.' })
       : window.__toastInvoke(command, args)
     return true
@@ -962,12 +1270,191 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await delay(60)
   await check('error-toast-dismisses', `!document.querySelector('[data-toasts] [role="alert"]')`)
 
+  // The chosen strategy applies directly, with Git reporting the result.
+  await evaluate(client, `(() => {
+    window.__beforePullInvoke = window.__TAURI_INTERNALS__.invoke
+    window.__strategyPullCalls = []
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === 'sync_pull') {
+        window.__strategyPullCalls.push(args.request)
+        return Promise.resolve({ data: { kind: 'pull', localChangesRestored: true } })
+      }
+      return window.__beforePullInvoke(command, args)
+    }
+  })()`)
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `window.__strategyPullCalls.length === 1 && ${toolbarPull}?.disabled === false`, 'pull with Git configuration')
+  await check('pull-uses-git-config-without-confirmation', `
+    window.__strategyPullCalls[0].strategy === 'auto' && !document.querySelector('[role="alertdialog"]')
+  `)
+  await check('pull-split-defaults-to-git-config', `(() => {
+    const arrow = document.querySelector('button[aria-label="Stratégie de pull · Suivre la configuration Git"]')
+    return arrow?.previousElementSibling?.textContent.trim() === 'Pull' && arrow.textContent.trim() === ''
+  })()`)
+  await click('button[aria-label="Stratégie de pull · Suivre la configuration Git"]')
+  await check('pull-menu-explains-each-strategy', `(() => {
+    const choices = [...document.querySelectorAll('[popover]:popover-open button')]
+    return choices.length === 5 && choices.every((choice) => choice.querySelectorAll('span > span').length === 2)
+      && choices.find((choice) => choice.getAttribute('aria-current') === 'true')?.textContent.includes('Utilise les réglages de pull')
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim().startsWith('Rebaser les commits locaux')).click()`)
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]') !== null`, 'rebase strategy preference')
+  await check('pull-strategy-selection-only-saves-app-preference', `window.__preferenceStore['git.pullStrategy'] === 'rebase'
+    && window.__strategyPullCalls.length === 1`)
+  await evaluate(client, `${toolbarPull}.click()`)
+  await waitFor(client, `window.__strategyPullCalls.length === 2 && ${toolbarPull}?.disabled === false`, 'pull with rebase')
+  await check('pull-uses-rebase-without-confirmation', `
+    window.__strategyPullCalls[1].strategy === 'rebase' && !document.querySelector('[role="alertdialog"]')
+  `)
+  await click('button[aria-label="Stratégie de pull · Rebaser les commits locaux"]')
+  await evaluate(client, `[...document.querySelectorAll('[popover]:popover-open button')].find((button) => button.textContent.trim().startsWith('Suivre la configuration Git')).click()`)
+  await waitFor(client, `document.querySelector('button[aria-label="Stratégie de pull · Suivre la configuration Git"]') !== null`, 'reset pull strategy')
+  await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__beforePullInvoke')
+
   // Clicking a repository tab while settings are open leaves them for the graph.
   await click('button[aria-label="Profils et réglages"]')
   await waitFor(client, `document.querySelector('#settings-panel-appearance') !== null`, 'settings page')
+  // The Git settings expose the sparse preview and a reviewed Gitflow plan.
+  await evaluate(client, `(() => {
+    window.__workflowInvoke = window.__TAURI_INTERNALS__.invoke
+    window.__workflowCalls = []
+    let settings = { enabled: false, production: 'main', integration: 'develop' }
+    window.__TAURI_INTERNALS__.invoke = (command, args) => {
+      if (command === 'git_executable') return Promise.resolve({ active: '/usr/bin/git', version: '2.51.0', fallback: false })
+      if (command === 'sparse_view') return Promise.resolve({ enabled: true, rules: ['/*', '!/*/', '/src'], paths: ['src'] })
+      if (command === 'sparse_preview') return Promise.resolve({ hiddenCount: 2, examples: ['docs/review.md'], collisions: ['docs/draft.md'] })
+      if (command === 'refs_get') return Promise.resolve(window.__workflowInvoke(command, args)).then((result) => {
+        const main = result.data.entries.find(({ fullName }) => fullName === 'refs/heads/main')
+        const develop = { ...main, fullName: 'refs/heads/develop', name: 'develop', isHead: false }
+        return { ...result, data: { ...result.data, entries: [...result.data.entries, develop] } }
+      })
+      if (command === 'gitflow_view') return Promise.resolve({ settings })
+      if (command === 'gitflow_preview') return Promise.resolve({
+        source: args.source, sourceSha: '3'.repeat(40),
+        steps: [{ branch: 'develop', before: '4'.repeat(40) }],
+      })
+      if (command === 'gitflow_run') {
+        window.__workflowCalls.push(args.action)
+        if (args.action.kind === 'configure') {
+          const { enabled, production, integration } = args.action
+          settings = { enabled, production, integration }
+        }
+        return Promise.resolve({ data: { settings } })
+      }
+      return window.__workflowInvoke(command, args)
+    }
+    return true
+  })()`)
+  await click('#settings-tab-git')
+  await waitFor(client, `document.body.innerText.includes('/usr/bin/git')`, 'application Git settings')
+  await check('repository-settings-are-first', `document.querySelector('[role="tablist"] [role="tab"]').id === 'settings-tab-identity'`)
+  await check('global-git-settings-exclude-repository-actions', `!document.querySelector('[aria-label="Gitflow"], [aria-label="Extraction sélective"]')`)
+  await click('#settings-tab-gitflow')
+  await waitFor(client, `document.querySelector('[aria-label="Gitflow"]') !== null`, 'Gitflow repository settings')
+  await check('gitflow-disabled-hides-configuration', `!document.querySelector('[aria-label="Gitflow"] select')`)
+  await evaluate(client, `[...document.querySelectorAll('[aria-label="Gitflow"] button')].find((button) => button.textContent.trim() === 'Activer Gitflow').click()`)
+  await waitFor(client, `document.querySelector('[aria-label="Gitflow"] select') !== null`, 'Gitflow activation')
+  await check('gitflow-activates-conventional-branches-in-one-click', `window.__workflowCalls.some(({ kind, enabled, production, integration }) =>
+    kind === 'configure' && enabled && production === 'main' && integration === 'develop')`)
+  await click('#settings-tab-sparse')
+  await waitFor(client, `document.querySelector('#settings-panel-sparse textarea')?.value === 'src'`, 'sparse checkout paths')
+  await evaluate(client, `window.__sparseTop = document.querySelector('#settings-panel-sparse textarea').getBoundingClientRect().top`)
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Prévisualiser les règles').click()`)
+  await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('docs/draft.md')`, 'sparse collision preview')
+  await check('confirmation-does-not-shift-settings', `document.querySelector('#settings-panel-sparse textarea').getBoundingClientRect().top === window.__sparseTop`)
+  await delay(160)
+  await screenshot('workspace-confirmation-card.png')
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 390, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  await check('confirmation-card-fits-390', `(() => {
+    const { left, right, width } = document.querySelector('[role="alertdialog"]').getBoundingClientRect()
+    return left >= 8 && right <= innerWidth - 8 && width <= 440
+  })()`)
+  await client.send('Emulation.setDeviceMetricsOverride', {
+    width: 1440, height: 900, deviceScaleFactor: 1, mobile: false,
+  })
+  await check('sparse-collision-disables-apply', `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Appliquer au dépôt').disabled`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
+  await click('#settings-tab-gitflow')
+  await waitFor(client, `document.querySelector('[aria-label="Gitflow"] select') !== null`, 'configured Gitflow')
+  await evaluate(client, `(() => {
+    const field = [...document.querySelectorAll('[aria-label="Gitflow"] label')].find((label) => label.textContent.trim() === 'Nom de la branche').querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'review')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`)
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Démarrer la branche').click()`)
+  await waitFor(client, `window.__workflowCalls.some(({ kind }) => kind === 'start') && [...document.querySelectorAll('[aria-label="Gitflow"] select')].some((select) => select.value === 'feature/review')`, 'Gitflow start')
+  await evaluate(client, `[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === 'Terminer la branche').click()`)
+  await waitFor(client, `document.querySelector('[role="alertdialog"]')?.textContent.includes('4444444444')`, 'Gitflow review')
+  await check('gitflow-finish-waits-for-plan-confirmation', `!window.__workflowCalls.some(({ kind }) => kind === 'finish')`)
+  await evaluate(client, `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === 'Annuler').click()`)
+  await evaluate(client, 'window.__TAURI_INTERNALS__.invoke = window.__workflowInvoke')
   await click('[aria-label="Dépôts ouverts"] button[aria-current="page"]')
   await waitFor(client, `document.querySelector('#settings-panel-appearance') === null && document.querySelector('canvas') !== null`, 'graph after clicking a repository tab')
   await check('repository-tab-click-leaves-settings', `document.querySelector('#settings-panel-appearance') === null && document.querySelector('canvas') !== null`)
+  // HEAD button scrolls back to the checked-out commit; Mod+Shift+H does the same.
+  await evaluate(client, `(() => { const c = document.querySelector('canvas'); c.parentElement.scrollTop = 12000; c.parentElement.dispatchEvent(new Event('scroll')); })()`)
+  await delay(80)
+  await click('button[title="Sélectionner le commit extrait et y défiler"]')
+  await delay(120)
+  await check('graph-head-button-reveals-head', `document.querySelector('canvas').parentElement.scrollTop < 400 && Boolean(document.querySelector('aside[aria-label="Détail du commit"]'))`)
+  await evaluate(client, `(() => { const c = document.querySelector('canvas'); c.parentElement.scrollTop = 12000; c.parentElement.dispatchEvent(new Event('scroll')); document.activeElement?.blur() })()`)
+  await delay(80)
+  await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'H', code: 'KeyH', windowsVirtualKeyCode: 72, modifiers: 4 | 8 })
+  await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'H', code: 'KeyH', windowsVirtualKeyCode: 72, modifiers: 4 | 8 })
+  await delay(150)
+  await check('graph-head-shortcut-reveals-head', `document.querySelector('canvas').parentElement.scrollTop < 400`)
+  // Match the native debug window's default width, then verify the menu and
+  // the author column through the rendered graph instead of the preference alone.
+  await client.send('Emulation.setDeviceMetricsOverride', { width:1280, height:800, deviceScaleFactor:1, mobile:false })
+  await delay(120)
+  const authorHeader = `document.querySelector('[data-column="author"]')`
+  const graphOptions = '[aria-label="Options d’affichage du graphe"]'
+  await check('graph-author-visible-at-native-default-size', `(() => {
+    const author = ${authorHeader}
+    const clip = author.closest('[data-role="graph-head"]').getBoundingClientRect()
+    const rect = author.getBoundingClientRect()
+    return author.textContent === 'Auteur' && rect.width >= 88 && rect.right <= clip.right + 1
+  })()`)
+  await click(`button${graphOptions}`)
+  await waitFor(client, `Boolean(document.querySelector('div${graphOptions}:popover-open'))`, 'graph display options')
+  const option = (name) => `[...document.querySelectorAll('div${graphOptions}:popover-open label')].find((label) => label.textContent.includes(${JSON.stringify(name)}))?.querySelector('input')`
+  await waitFor(client, `!(${option('Mettre en évidence mes commits')}).disabled`, 'commit identity for highlighting')
+  await check('graph-menu-explains-selection-and-identity', `(() => {
+    const menu = document.querySelector('div${graphOptions}:popover-open')
+    return menu.innerText.includes('un par un') && menu.innerText.includes('alice@example.test')
+  })()`)
+  await screenshot('workspace-graph-options.png')
+  await check('graph-highlight-explains-when-no-commit-matches', `document.querySelector('div${graphOptions}:popover-open').innerText.includes('Aucun commit chargé n’a alice@example.test comme adresse d’auteur')`)
+  await evaluate(client, `(${option('Afficher la colonne Auteur')}).click()`)
+  await check('graph-author-toggle-hides-the-column', `!${authorHeader}.textContent && !(${option('Afficher la colonne Auteur')}).checked`)
+  await waitFor(client, `JSON.parse(window.__preferenceStore['ui.layout']).graphAuthorVisible === false`, 'save author visibility')
+  await evaluate(client, `(${option('Afficher la colonne Auteur')}).click()`)
+  await check('graph-author-toggle-restores-the-column', `${authorHeader}.textContent === 'Auteur' && (${option('Afficher la colonne Auteur')}).checked`)
+  await evaluate(client, `(${option('Sélectionner plusieurs commits')}).click()`)
+  await client.send('Input.dispatchKeyEvent', { type:'rawKeyDown', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 })
+  await client.send('Input.dispatchKeyEvent', { type:'keyUp', key:'Escape', code:'Escape', windowsVirtualKeyCode:27 })
+  for (const index of [1, 2]) {
+    const point = await evaluate(client, `(() => {
+      const canvas = document.querySelector('canvas')
+      const columns = document.querySelector('[data-role="graph-columns"]')
+      return {
+        x:columns.children[2].getBoundingClientRect().left + 20,
+        y:canvas.getBoundingClientRect().top + (${index} + 0.5) * Number(canvas.dataset.rowHeight),
+      }
+    })()`)
+    await client.send('Input.dispatchMouseEvent', { type:'mousePressed', button:'left', buttons:1, clickCount:1, ...point })
+    await client.send('Input.dispatchMouseEvent', { type:'mouseReleased', button:'left', clickCount:1, ...point })
+  }
+  await check('graph-multi-select-picks-two-without-modifiers', `document.body.innerText.includes('2 commit(s) sélectionné(s)')`)
+  await click(`button${graphOptions}`)
+  await evaluate(client, `(${option('Sélectionner plusieurs commits')}).click()`)
+  await evaluate(client, `(${option('Afficher la colonne Auteur')}).click()`)
+  await evaluate(client, `[...document.querySelectorAll('div${graphOptions}:popover-open button')].find((button) => button.textContent.includes('Rétablir les colonnes')).click()`)
+  await check('graph-reset-restores-author-and-closes-menu', `${authorHeader}.textContent === 'Auteur' && !document.querySelector('div${graphOptions}:popover-open')`)
+  await client.send('Emulation.setDeviceMetricsOverride', { width:1440, height:900, deviceScaleFactor:1, mobile:false })
   const { runHubsSmoke } = await import('./hubs-smoke.mjs')
   await runHubsSmoke({ client, evaluate, screenshot, waitFor, delay, check, click })
   for (const width of [1440,1024,390]) {

@@ -1,15 +1,10 @@
 .root { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; overflow:hidden; container:forge-hub / inline-size; background:var(--bg); }
 .hubHeader { display:flex; flex:none; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--border); background:var(--surface); }
-.hubHeader svg[data-provider='gitlab'] { flex:none; color:#e24329; }
-.hubHeader svg[data-provider='github'] { flex:none; color:var(--text); }
 .hubHeading { min-width:0; }
 .hubHeading h2 { margin:0 0 2px; font-size:14px; font-weight:600; line-height:1.2; }
 .hubHeading p { margin:0; color:var(--muted); font-size:12px; line-height:1.45; }
 .account { display:flex; align-items:center; gap:9px; min-width:0; margin-left:auto; }
-.avatar { display:grid; place-items:center; flex:none; width:30px; height:30px; border-radius:50%; color:var(--accent-text); background:var(--accent-soft); font-size:13px; font-weight:600; }
-.account > div { display:flex; flex-direction:column; gap:2px; min-width:0; }
 .account strong { font-size:12px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.account > div > span { color:var(--muted); font-size:11px; }
 .connectionState { display:inline-flex; align-items:center; flex:none; gap:5px; color:var(--muted); font-size:11px; }
 .connectionState i { width:6px; height:6px; border-radius:50%; background:var(--muted); }
 .connectionState[data-connected='true'] { color:var(--success); }
@@ -50,13 +45,9 @@
 .missingToken { border-left-color:var(--warning); color:var(--warning); }
 .projects { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; }
 .projectsHeader { display:flex; flex:none; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; padding:18px 24px; border-bottom:1px solid var(--border); }
-.projectsHeader h3 { margin:0; font-size:14px; font-weight:600; }
-.projectsIntro { display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
 .groupToggle { display:flex; align-items:center; gap:6px; color:var(--muted-strong); font-size:12px; }
 .groupToggle input { margin:0; }
 .groupHeading { position:sticky; top:0; z-index:1; display:flex; align-items:center; gap:8px; width:100%; margin:0; padding:8px 24px; border:0; border-bottom:1px solid var(--border); border-radius:0; color:var(--muted); background:var(--surface); font-size:11px; font-weight:600; letter-spacing:.04em; text-align:left; text-transform:uppercase; }
-.groupHeading .chevron { flex:none; transform:rotate(90deg); transition:transform var(--duration-fast) var(--ease-out); }
-.groupHeading[aria-expanded='false'] .chevron { transform:none; }
 .groupCount { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; letter-spacing:0; text-transform:none; }
 .search { display:flex; gap:6px; min-width:0; max-width:100%; }
 .search input { width:240px; }
@@ -103,6 +94,76 @@
 }
 .hubHeader { padding-right:20px; }
 .account { max-width:100%; }
-.account > div > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .project strong { overflow-wrap:anywhere; }
 .projectMeta > span { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+/* Common forge hub */
+.root { --hub-inset: 24px; }
+.hubHeader { justify-content: space-between; flex-wrap: wrap; border-bottom: 0; background: var(--bg); padding: 20px var(--hub-inset) 9px; }
+.hubHeading h2 { font-size: 26px; font-weight: 650; letter-spacing: -.025em; }
+.hubHeading p { overflow-wrap: anywhere; }
+.account { flex-wrap: wrap; gap: 6px 10px; }
+.account strong { max-width: 240px; }
+.hubTabs { flex-wrap: wrap; gap: 3px 6px; padding-inline: var(--hub-inset); background: var(--bg); }
+.hubTabs button { padding-inline: 11px; }
+.hubTabs button[aria-selected='true'] { color: var(--accent-text); }
+.hubTabs button svg { flex: none; }
+.repoContext {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 14px;
+  margin: 13px var(--hub-inset) 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.repoContext > svg { flex: none; color: var(--accent-text); }
+.repoContextField { display: flex; flex-wrap: wrap; gap: 5px 8px; align-items: center; min-width: 0; }
+.repoContextField > span { color: var(--muted); font-size: 12px; }
+.repoContextField strong { overflow-wrap: anywhere; font-size: 12px; }
+.repoPicker { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.repoPicker select { width: 100%; appearance: none; padding-inline-end: 28px; }
+.repoPicker svg { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.projects { padding: 0 var(--hub-inset) 16px; }
+.projectsHeader { padding: 14px 0; border: 0; }
+.search { flex: 1 1 230px; max-width: 365px; }
+.searchField { position: relative; flex: 1; min-width: 0; }
+.searchField svg { position: absolute; top: 50%; left: 9px; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.searchField input { width: 100%; padding-inline-start: 31px; }
+.list { display: block; flex: 0 1 auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.catalogueLoading { display: grid; justify-items: center; gap: 4px; padding: 8px; color: var(--muted); font-size: 12px; }
+.catalogueLoading img { display: block; animation: catalogue-pulse 1.1s ease-in-out 1.2s infinite alternate; }
+.catalogueLoading[data-initial='true'] { min-height: 140px; align-content: center; }
+.projectsHeader .catalogueLoading { display: flex; align-items: center; padding: 0; }
+@keyframes catalogue-pulse { to { opacity: .48; } }
+@media (prefers-reduced-motion: reduce) { .catalogueLoading img { animation: none; } }
+.project { padding: 13px 16px; gap: 8px 14px; }
+.list > div:last-child > .project:last-child { border-bottom: 0; }
+.groupHeading { padding: 8px 12px; }
+.projectMeta .branch, .linkedProject, .project .more { display: inline-flex; align-items: center; gap: 5px; }
+.linkedProject { color: var(--success); font-size: 12px; }
+.project .more:disabled { opacity: .6; color: var(--muted); }
+.projects > .more { margin: 12px 0 0; }
+.projects > .notice { margin: 0 0 8px; }
+.disconnected { flex: 1; min-height: 0; overflow: auto; margin: 14px var(--hub-inset); }
+.disconnected p { color: var(--muted); }
+.connection { padding: 16px var(--hub-inset) 25px; }
+.reviews { flex-direction: column; }
+.connectionGuide summary, .advanced summary { display: flex; align-items: center; gap: 7px; list-style: none; }
+.connectionGuide summary::-webkit-details-marker, .advanced summary::-webkit-details-marker { display: none; }
+.connectionGuide[open] > summary svg, .advanced[open] > summary svg { transform: rotate(90deg); }
+@container forge-hub (max-width:650px) {
+  .hubHeader, .connection { --hub-inset: 13px; }
+  .repoContext, .hubTabs, .projects, .disconnected { --hub-inset: 13px; }
+  .account { flex-basis: auto; }
+  .projectMeta { grid-column: 1; }
+  .project .linkedProject { grid-column: 2; grid-row: 1 / span 2; }
+}
+@container forge-hub (max-width:300px) {
+  .hubHeading h2 { font-size: 20px; }
+  .hubTabs button { min-height: 35px; padding-inline: 8px; }
+  .project .linkedProject { grid-column: 1; grid-row: auto; }
+}

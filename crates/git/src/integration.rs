@@ -299,7 +299,30 @@ pub fn start(
     mode: IntegrationMode,
     fast_forward: MergeFastForward,
 ) -> Result<BranchIntegrationOutcome, AppError> {
+    start_reviewed(runner, worktree, source, target, mode, fast_forward, None)
+}
+
+/// Apply only the source and target tips the caller reviewed.
+pub fn start_reviewed(
+    runner: &GitRunner,
+    worktree: &Path,
+    source: &str,
+    target: &str,
+    mode: IntegrationMode,
+    fast_forward: MergeFastForward,
+    expected: Option<(&str, &str)>,
+) -> Result<BranchIntegrationOutcome, AppError> {
     let preview = preview(runner, worktree, source, target, mode)?;
+    if expected.is_some_and(|(source_sha, target_sha)| {
+        preview.source_sha != source_sha || preview.target_sha != target_sha
+    }) {
+        return Err(AppError::new(
+            "history.preview_outdated",
+            ErrorCategory::GitState,
+            "Les branches ont changé depuis l’aperçu.",
+        )
+        .with_remediation("Rouvrez l’aperçu pour vérifier les nouvelles positions."));
+    }
     if let Some(reason) = preview.blocked_reason.clone() {
         return Err(AppError::new(
             "branch.integration_blocked",
@@ -320,7 +343,7 @@ pub fn start(
     let target_revision = preview.target.clone();
     let stashed = if preview.stash_required {
         let message = auto_stash_message(mode, &source_revision, &target_revision);
-        Some(stash_worktree(runner, worktree, &message)?)
+        Some(stash_worktree(runner, worktree, &message, false)?)
     } else {
         None
     };
@@ -414,17 +437,22 @@ fn auto_stash_message(mode: IntegrationMode, source: &str, target: &str) -> Stri
     format!("BeeBranch auto-stash ({verb} {source} → {target})")
 }
 
-/// Stash tracked changes and return the freshly created entry.
-fn stash_worktree(
+/// Save local changes and return the freshly created entry.
+pub(crate) fn stash_worktree(
     runner: &GitRunner,
     worktree: &Path,
     message: &str,
+    include_untracked: bool,
 ) -> Result<StashEntry, AppError> {
-    stash::create(runner, worktree, message, false, &[])?;
+    let previous = stash::list(runner, worktree)?.into_iter().next();
+    stash::create(runner, worktree, message, include_untracked, &[])?;
     stash::list(runner, worktree)?
         .into_iter()
         .next()
-        .filter(|entry| entry.message.ends_with(message))
+        .filter(|entry| {
+            entry.message.ends_with(message)
+                && previous.as_ref().is_none_or(|old| old.sha != entry.sha)
+        })
         .ok_or_else(|| AppError::internal("le stash automatique est introuvable en tête de liste"))
 }
 

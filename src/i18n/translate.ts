@@ -130,3 +130,36 @@ export function formatNumber(
 ): string {
   return numberFormatter(options).format(value)
 }
+
+/**
+ * Human duration for a journal row: milliseconds under a second, then
+ * seconds, minutes, hours. A long push must read as `2 min 14 s`, not `134000 ms`.
+ */
+export function formatDurationMs(ms: number): string {
+  const clamped = Math.max(0, Math.round(ms))
+  if (clamped < 1000) {
+    return t('ops.activity.durationMs', { ms: formatNumber(clamped) })
+  }
+  const totalSeconds = clamped / 1000
+  if (totalSeconds < 60) {
+    const value =
+      totalSeconds < 10
+        ? formatNumber(totalSeconds, { maximumFractionDigits: 1, minimumFractionDigits: 1 })
+        : formatNumber(Math.round(totalSeconds))
+    return t('ops.activity.durationSeconds', { value })
+  }
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  const seconds = Math.round(totalSeconds - totalMinutes * 60)
+  if (totalMinutes < 60) {
+    return t('ops.activity.durationMinutes', {
+      minutes: formatNumber(totalMinutes),
+      seconds: formatNumber(seconds),
+    })
+  }
+  const hours = Math.floor(totalMinutes / 60)
+  const minutes = totalMinutes - hours * 60
+  return t('ops.activity.durationHours', {
+    hours: formatNumber(hours),
+    minutes: formatNumber(minutes),
+  })
+}

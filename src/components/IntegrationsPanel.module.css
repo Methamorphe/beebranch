@@ -1,76 +1,107 @@
 .shell {
+  container: integrations / inline-size;
   display: flex;
   flex: 1;
-  flex-direction: column;
   min-width: 0;
   min-height: 0;
   background: var(--bg);
 }
 
+.layout { display: flex; flex: 1; min-width: 0; min-height: 0; }
+
 .providers {
   display: flex;
-  flex: none;
-  gap: 8px;
-  padding: 12px 52px 12px 16px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
+  flex: 0 0 194px;
+  flex-direction: column;
+  gap: 5px;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 10px;
+  border-inline-end: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 56%, var(--bg));
+}
+
+.railTitle {
+  margin: 0 8px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
 }
 
 .providers button {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 34px;
-  padding: 0 12px;
-  border: 1px solid var(--border);
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  color: var(--muted-strong);
+  color: var(--text);
   background: transparent;
-  font-size: 13px;
-  font-weight: 600;
+  text-align: start;
 }
 
-.providers button[aria-selected='true'] {
-  color: var(--text);
-  border-color: var(--accent-text);
+.providers button:hover { background: var(--surface-raised); }
+.providers button[aria-current] {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
   background: var(--accent-soft);
 }
 
-.providers svg[data-provider='gitlab'] {
-  color: #e24329;
+.providerCopy { display: grid; min-width: 0; gap: 3px; }
+.providerCopy strong { font-size: 13px; font-weight: 650; }
+.providerCopy small { color: var(--muted); font-size: 11px; }
+.providerCopy small[data-state='connected'] { color: var(--success); }
+.providerCopy small[data-state='unavailable'] { color: var(--warning); }
+
+.brand {
+  position: relative;
+  display: block;
+  flex: 0 0 33px;
+  width: 33px;
+  height: 33px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
-.providers svg[data-provider='github'] {
-  color: var(--text);
+.brand img, .githubMark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  width: 20px;
+  max-width: none;
+  transform: translate(-50%, -50%);
 }
 
-.providers i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--muted);
+.brand[data-brand='gitlab'] img { width: 44px; }
+.githubMark {
+  width: 29px;
+  height: 29px;
+  background: var(--text);
+  background: light-dark(#000, #fff);
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
 }
 
-.providers i[data-connected='true'] {
-  background: var(--success);
-}
+.body { display: flex; flex: 1; min-width: 0; min-height: 0; }
 
-.body {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-@media (max-width: 520px) {
+@container integrations (max-width: 610px) {
+  .layout { flex-direction: column; }
   .providers {
-    gap: 6px;
-    padding: 10px;
+    flex: none;
+    flex-flow: row wrap;
+    overflow: auto;
+    max-height: 150px;
+    padding: 6px 8px 8px;
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--border);
   }
-
-  .providers button {
-    flex: 1;
-    justify-content: center;
-    padding-inline: 8px;
-  }
+  .railTitle { flex-basis: 100%; margin-block: 0; }
+  .providerCopy { gap: 1px; }
+  .providerCopy strong { font-size: 12px; }
+  .providers button { padding: 6px; gap: 6px; }
+  .body { width: 100%; }
 }

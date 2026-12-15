@@ -1,6 +1,5 @@
 import {
   Fragment,
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -15,40 +14,25 @@ import {
   gitlabDeviceFlowPoll,
   gitlabDeviceFlowStart,
   gitlabDisconnect,
-  gitlabProjectsPage,
-  gitlabRepoLink,
-  gitlabRepoLinkGet,
-  gitlabRepoLinkManual,
   gitlabStatus,
-  branchCheckout,
   openExternalUrl,
 } from '../ipc/commands'
 import { presentError, type PresentedError } from '../ipc/client'
 import { ErrorNotice } from './ui/ErrorNotice'
 import {
-  formatDate,
   useI18n,
 } from '../i18n'
-import type { GitlabProject, GitlabSession } from '../types/git'
+import type { GitlabSession } from '../types/git'
 import { gitlabForge, tokenCreateUrl, type ForgeNotice } from '../lib/forge'
-import { groupProjects } from '../lib/forgeProjects'
-import { useCheckoutConfirm } from './OperationConfirm'
+import { useForgeProjects } from '../hooks/useForgeProjects'
+import { ConfirmBar } from './ConfirmBar'
+import { ForgeDisconnected, ForgeProjects, type ForgePanelProps } from './ForgeProjects'
+import { ChevronRight } from 'lucide-react'
+import { AppIcon } from './IconSvg'
 import { ReviewRequestsPanel } from './ReviewRequestsPanel'
-import { ForgeHubHeader, type ForgeHubTab } from './ForgeHubHeader'
+import { ForgeHubHeader } from './ForgeHubHeader'
 import styles from './GitlabPanel.module.css'
 
-type Props = {
-  repoId?: string | null
-  generation?: number
-  onLinked?: () => void
-  /** Shared with the other forges so the section underline does not jump. */
-  hubTab?: ForgeHubTab
-  onHubTab?: (tab: ForgeHubTab) => void
-  grouped?: boolean
-  onGrouped?: (grouped: boolean) => void
-  collapsedGroups?: ReadonlySet<string>
-  onToggleGroup?: (key: string) => void
-}
 
 /**
  * Render a translated sentence whose `{placeholder}` parts carry markup
@@ -73,28 +57,26 @@ export function RichMessage({
   )
 }
 
-export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: hubTabProp, onHubTab, grouped = false, onGrouped, collapsedGroups, onToggleGroup }: Props) {
+export function GitlabPanel({
+  repoId, generation, scope, onLinked, hubTab: activeTab, onHubTab: setHubTab,
+  onSessionChange, grouped, onGrouped, collapsedGroups, onToggleGroup,
+}: ForgePanelProps) {
   const { t } = useI18n()
-  const confirmCheckout = useCheckoutConfirm()
   const [session, setSession] = useState<GitlabSession | null>(null)
-  const [projects, setProjects] = useState<GitlabProject[]>([])
-  const [nextPage, setNextPage] = useState<number | undefined>()
+  const catalogue = useForgeProjects('gitlab', repoId, session)
   const [baseUrl, setBaseUrl] = useState('')
   const [token, setToken] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [caPem, setCaPem] = useState('')
-  const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<PresentedError | null>(null)
   const [notice, setNotice] = useState<ForgeNotice>(null)
   const [editing, setEditing] = useState(false)
-  const [linkedId, setLinkedId] = useState<number | null>(null)
-  const [ownHubTab, setOwnHubTab] = useState<ForgeHubTab>('projects')
-  const hubTab = hubTabProp ?? ownHubTab
-  const setHubTab = (tab: ForgeHubTab) => {
-    onHubTab?.(tab)
-    setOwnHubTab(tab)
-  }
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+  useEffect(() => {
+    if (session) onSessionChange(session.connected)
+  }, [session, onSessionChange])
+
   const [device, setDevice] = useState<{
     userCode: string
     verificationUri: string
@@ -107,28 +89,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
       pollTimer.current = null
     }
   }
-
-  const loadProjects = useCallback(
-    async (page = 1, searchValue = '', append = false) => {
-      try {
-        const result = await gitlabProjectsPage({
-          page,
-          search: searchValue.trim() || undefined,
-          perPage: 50,
-        })
-        setProjects((current) =>
-          append ? [...current, ...result.items] : result.items,
-        )
-        setNextPage(result.nextPage)
-        setNotice(
-          result.fromCache ? { key: 'forge.connect.notice.cached' } : null,
-        )
-      } catch (cause) {
-        setError(presentError(cause))
-      }
-    },
-    [],
-  )
 
   useEffect(() => {
     return () => {
@@ -145,6 +105,7 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
     void listen('gitlab://auth-expired', () => {
       void gitlabStatus()
         .then((value) => {
+          if (disposed) return
           setSession(value)
           setEditing(false)
         })
@@ -163,31 +124,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
   }, [])
 
   useEffect(() => {
-    if (!repoId) {
-      setLinkedId(null)
-      return
-    }
-    let cancelled = false
-    void (async () => {
-      try {
-        const existing = await gitlabRepoLinkGet(repoId)
-        if (cancelled) return
-        if (existing) {
-          setLinkedId(existing.projectId)
-          return
-        }
-        const discovered = await gitlabRepoLink(repoId)
-        if (!cancelled) setLinkedId(discovered.projectId)
-      } catch {
-        if (!cancelled) setLinkedId(null)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [repoId])
-
-  useEffect(() => {
     let cancelled = false
     void gitlabStatus()
       .then((value) => {
@@ -201,7 +137,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
         }
         if (value.connected) {
           setEditing(false)
-          void loadProjects()
         }
       })
       .catch((cause: unknown) => {
@@ -212,7 +147,7 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
     return () => {
       cancelled = true
     }
-  }, [loadProjects])
+  }, [])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -232,7 +167,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
       setToken('')
       setEditing(false)
       setNotice({ key: 'forge.connect.notice.validated' })
-      await loadProjects()
     } catch (cause) {
       setError(presentError(cause))
     } finally {
@@ -261,7 +195,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
             }
           : { key: 'forge.connect.notice.fromGitFallback' },
       )
-      await loadProjects()
     } catch (cause) {
       setError(presentError(cause))
     } finally {
@@ -280,7 +213,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
         onLinked?.()
         setEditing(false)
         setNotice({ key: 'forge.connect.notice.oauthGitlab' })
-        await loadProjects()
         return
       }
       scheduleDevicePoll(result.interval ?? interval)
@@ -337,8 +269,6 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
       setSession({ connected: false })
       onLinked?.()
       setEditing(false)
-      setProjects([])
-      setNextPage(undefined)
       setNotice({ key: 'forge.connect.notice.disconnected' })
     } catch (cause) {
       setError(presentError(cause))
@@ -347,17 +277,16 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
     }
   }
 
-  const activeTab = hubTab
   const supportsDeviceFlow = !baseUrl.trim() || /^https:\/\/gitlab\.com(\/|$)/i.test(baseUrl.trim())
 
   return (
     <div className={styles.root} data-forge="gitlab">
-      <ForgeHubHeader provider="gitlab" session={session} active={activeTab} count={projects.length} onSelect={setHubTab} />
+      <ForgeHubHeader provider="gitlab" session={session} active={activeTab} count={catalogue.projects.length} scope={scope} repoId={repoId} link={catalogue.link} linkingReady={catalogue.linkingReady} onSelect={setHubTab} />
       <div className={styles.top} hidden={activeTab === 'reviews'}>
       <section className={styles.connection} role="tabpanel" id="gitlab-panel-connection" aria-labelledby="gitlab-tab-connection" hidden={activeTab !== 'connection'}>
         <header className={styles.header}>
           <h2>{t('forge.hub.connection')}</h2>
-          <details className={styles.connectionGuide}><summary>{t('forge.hub.connectionGuide')}</summary>
+          <details className={styles.connectionGuide}><summary><AppIcon icon={ChevronRight} size={15} />{t('forge.hub.connectionGuide')}</summary>
           <p>
             <RichMessage
               template={t('forge.connect.gitlab.description')}
@@ -402,7 +331,7 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
                 {t('forge.connect.changeInstance')}
               </button>
               {session.credentialSource && session.credentialSource !== 'keychain' ? null : (
-                <button type="button" onClick={() => void disconnect()} disabled={busy}>
+                <button type="button" onClick={() => setConfirmDisconnect(true)} disabled={busy}>
                   {t('forge.connect.disconnect')}
                 </button>
               )}
@@ -440,7 +369,7 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
           </div>
         ) : (
           <details className={styles.advanced} open={editing || !supportsDeviceFlow}>
-              <summary>{t('forge.hub.manualConnection')}</summary>
+              <summary><AppIcon icon={ChevronRight} size={15} />{t('forge.hub.manualConnection')}</summary>
             <form className={styles.form} onSubmit={submit}>
             {session?.connected ? (
               <p className={styles.notice}>
@@ -534,146 +463,37 @@ export function GitlabPanel({ repoId = null, generation = 0, onLinked, hubTab: h
         ) : null}
       </section>
 
-      {session?.connected ? (
-        <section className={styles.projects} role="tabpanel" id="gitlab-panel-projects" aria-labelledby="gitlab-tab-projects" hidden={activeTab !== 'projects'}>
-          <header className={styles.projectsHeader}>
-            <div className={styles.projectsIntro}>
-              <h3>{t('forge.projects.gitlab.title')}</h3>
-              <label className={styles.groupToggle}>
-                <input
-                  type="checkbox"
-                  checked={grouped}
-                  onChange={(event) => onGrouped?.(event.target.checked)}
-                />
-                {t('forge.projects.groupByGitlab')}
-              </label>
-            </div>
-            <form
-              className={styles.search}
-              onSubmit={(event) => {
-                event.preventDefault()
-                setError(null)
-                void loadProjects(1, search)
-              }}
-            >
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                placeholder={t('forge.projects.searchPlaceholderGitlab')}
-                aria-label={t('forge.projects.searchAriaGitlab')}
-              />
-              <button type="submit">{t('forge.projects.searchSubmit')}</button>
-            </form>
-          </header>
-
-          <div className={styles.list}>
-            {projects.length === 0 ? (
-              <p className={styles.empty}>{t('forge.projects.emptyGitlab')}</p>
-            ) : null}
-            {(grouped ? groupProjects(projects) : [{ key: '', items: projects }]).map((group) => (
-              <div key={group.key || 'all'}>
-                {grouped ? (
-                  <button
-                    type="button"
-                    className={styles.groupHeading}
-                    aria-expanded={!collapsedGroups?.has(group.key)}
-                    aria-label={t('forge.projects.groupAria', { name: group.key || t('forge.projects.ungroupedGitlab'), count: group.items.length })}
-                    onClick={() => onToggleGroup?.(group.key)}
-                  >
-                    <span className={styles.chevron} aria-hidden="true">›</span>
-                    <span>{group.key || t('forge.projects.ungroupedGitlab')}</span>
-                    <span className={styles.groupCount}>{group.items.length}</span>
-                  </button>
-                ) : null}
-                {grouped && collapsedGroups?.has(group.key) ? null : group.items.map((project) => (
-              <article key={project.id} className={styles.project}>
-                <div>
-                  <strong>{project.name}</strong>
-                  <code>{project.pathWithNamespace}</code>
-                </div>
-                <div className={styles.projectMeta}>
-                  <span>
-                    {project.defaultBranch ?? t('forge.projects.defaultBranchUnknown')}
-                  </span>
-                  {project.lastActivityAt ? (
-                    <span>{formatDate(new Date(project.lastActivityAt))}</span>
-                  ) : null}
-                  <span className={styles.url}>{project.webUrl}</span>
-                </div>
-                {repoId ? (
-                  <button
-                    type="button"
-                    className={styles.more}
-                    onClick={() => {
-                      setError(null)
-                      setNotice(null)
-                      void gitlabRepoLinkManual(repoId, project.id)
-                        .then((link) => {
-                          setNotice({
-                            key: 'forge.projects.linked',
-                            params: {
-                              path: link.pathWithNamespace,
-                              id: link.projectId,
-                            },
-                          })
-                          onLinked?.()
-                          setLinkedId(project.id)
-                          setHubTab('projects')
-                        })
-                        .catch((cause: unknown) => setError(presentError(cause)))
-                    }}
-                    title={t('forge.projects.linkTitle')}
-                    disabled={linkedId === project.id}
-                  >
-                    {linkedId === project.id ? t('forge.projects.linkCurrent') : t('forge.projects.link')}
-                  </button>
-                ) : null}
-              </article>
-                ))}
-              </div>
-            ))}
-          </div>
-
-          {nextPage ? (
-            <button
-              type="button"
-              className={styles.more}
-              onClick={() => void loadProjects(nextPage, search, true)}
-            >
-              {t('forge.projects.nextPage', { page: nextPage })}
-            </button>
-          ) : null}
-        </section>
-      ) : activeTab === 'projects' ? (
-        <section className={styles.projects} role="tabpanel" id="gitlab-panel-projects" aria-labelledby="gitlab-tab-projects">
-          <p className={styles.empty}>{t('forge.hub.connectHint')}</p>
-        </section>
-      ) : null}
+        {session?.connected ? (
+          <ForgeProjects provider="gitlab" catalogue={catalogue} repoId={repoId} scope={scope}
+            active={activeTab === 'projects'} grouped={grouped} onGrouped={onGrouped}
+            collapsedGroups={collapsedGroups} onToggleGroup={onToggleGroup} onLinked={onLinked} />
+        ) : activeTab === 'projects' && (
+          <ForgeDisconnected provider="gitlab" section="projects" loading={session === null} error={error}
+            onConnect={() => setHubTab('connection')} />
+        )}
       </div>
       {session?.connected ? (
         <div className={styles.reviews} role="tabpanel" id="gitlab-panel-reviews" aria-labelledby="gitlab-tab-reviews" hidden={activeTab !== 'reviews'}>
         <ReviewRequestsPanel
+            key={catalogue.link?.projectId ?? 'no-link'}
+            repositoryLink={catalogue.link}
+            onAssociated={catalogue.rememberLink}
           api={gitlabForge}
           repoId={repoId}
           generation={generation}
           connected={session.connected}
-          onCheckout={(branch) => {
-            if (!repoId) return
-            void confirmCheckout(repoId, {
-              title: t('workbench.operationPreview.title.checkout', { target: branch }),
-              confirmLabel: t('workbench.operationPreview.action.checkout'),
-              operation: { kind: 'checkout', name: branch },
-            }).then((confirmed) => {
-              if (confirmed) void branchCheckout({ repoId, name: branch })
-            })
-          }}
+          onRepositoryChanged={onLinked}
         />
         </div>
-      ) : activeTab === 'reviews' ? (
-        <div className={styles.reviews} role="tabpanel" id="gitlab-panel-reviews" aria-labelledby="gitlab-tab-reviews">
-          <p className={styles.empty}>{t('forge.hub.connectHint')}</p>
-        </div>
-      ) : null}
+      ) : activeTab === 'reviews' && (
+        <ForgeDisconnected provider="gitlab" section="reviews" loading={session === null} error={error}
+          onConnect={() => setHubTab('connection')} />
+      )}
+      <ConfirmBar open={confirmDisconnect && activeTab === 'connection'} title={t('forge.hub.disconnectTitle')}
+        consequence={t('forge.hub.disconnectEffect')} confirmLabel={t('forge.connect.disconnect')} busy={busy}
+        onCancel={() => setConfirmDisconnect(false)} onConfirm={() => {
+          void disconnect().finally(() => setConfirmDisconnect(false))
+        }} />
     </div>
   )
 }

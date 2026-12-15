@@ -21,6 +21,7 @@ mod environment;
 mod error;
 mod exec;
 pub mod graph;
+pub mod hard_reset;
 pub mod history;
 pub mod hooks;
 mod https_auth;
@@ -37,6 +38,7 @@ pub mod refs;
 pub mod refs_admin;
 pub mod search;
 pub mod session;
+pub mod sparse;
 #[cfg(target_os = "macos")]
 mod ssh_askpass;
 pub mod stash;

@@ -85,6 +85,8 @@ export function CloneForm({
   const [url, setUrl] = useState('')
   const [parent, setParent] = useState('')
   const [branch, setBranch] = useState('')
+  const [sparse, setSparse] = useState(false)
+  const [sparsePaths, setSparsePaths] = useState('')
   const [depth, setDepth] = useState('')
   const [recurse, setRecurse] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -173,6 +175,7 @@ export function CloneForm({
         branch: branch.trim() || undefined,
         depth: Number.isFinite(parsedDepth) && parsedDepth > 0 ? parsedDepth : undefined,
         recurseSubmodules: recurse,
+        sparsePaths: sparse ? sparsePaths.split(/\r?\n/).map((path) => path.trim()).filter(Boolean) : undefined,
       })
       onDone?.()
     } catch (cause) {
@@ -342,6 +345,16 @@ export function CloneForm({
         <input type="checkbox" checked={recurse} disabled={pending} onChange={(event) => setRecurse(event.target.checked)} />
         {t('shell.home.recursiveSubmodules')}
       </label>
+      <label className={shared.checkbox}>
+        <input type="checkbox" checked={sparse} disabled={pending} onChange={(event) => setSparse(event.target.checked)} />
+        {t('ops.sparse.title')}
+      </label>
+      {sparse ? (
+        <label className={shared.field}>
+          {t('ops.sparse.paths')}
+          <textarea value={sparsePaths} disabled={pending} onChange={(event) => setSparsePaths(event.target.value)} />
+        </label>
+      ) : null}
       {typeof error === 'string' ? (
         <p className={styles.error} role="alert">{error}</p>
       ) : error ? (
