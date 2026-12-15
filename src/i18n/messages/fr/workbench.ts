@@ -229,6 +229,10 @@ const messages = {
   'workbench.checkout.remoteTitle': '{remote} est déjà représentée par {branch}',
   'workbench.checkout.switchExisting': 'Basculer sur {branch}',
   'workbench.checkout.moveExisting': 'Amener {branch} sur {remote}',
+  'workbench.checkout.resetTitle': 'Réinitialiser {branch} sur {remote}',
+  'workbench.checkout.resetConsequence':
+    'Déplace la branche locale {branch} sur le commit de {remote} et bascule dessus. Les commits propres à {branch} ne seront plus sur cette branche. Les modifications non commitées sont mises en réserve.',
+  'workbench.checkout.resetConfirm': 'Réinitialiser la branche locale ici',
   'workbench.checkout.createOther': 'Créer {name}',
   'workbench.checkout.otherName': 'Autre branche locale',
 

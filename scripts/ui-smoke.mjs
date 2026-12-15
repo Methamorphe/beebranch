@@ -2583,12 +2583,17 @@ try {
   const beforeDirect = await evaluate(client, 'window.__toolbarCalls.length')
   await directDoubleClick(featurePoint)
   assertUI('graph-visible-branch-double-click-checkout', await evaluate(client, `window.__toolbarCalls.slice(${beforeDirect}).filter(([command, args]) => command === 'branch_checkout' && args.request.name === 'feature').length === 1`))
-  // Double-clicking a remote branch whose tracked local branch lags behind
-  // must move that local branch onto the remote commit before checking it out.
+  // Double-clicking a remote on a different commit asks before moving the local branch.
   const behindPoint = await moveToBadge(7)
   assertUI('graph-remote-desync-tooltip', await evaluate(client, `document.querySelector('canvas').title === 'origin/behind · distante'`))
   const beforeDesync = await evaluate(client, 'window.__toolbarCalls.length')
   await directDoubleClick(behindPoint)
+  const resetLabel = 'Réinitialiser la branche locale ici'
+  const resetButton = `[...document.querySelectorAll('[role="alertdialog"] button')].find((button) => button.textContent.trim() === ${JSON.stringify(resetLabel)})`
+  await waitFor(client, `Boolean(${resetButton})`, 'remote checkout reset confirmation')
+  assertUI('graph-remote-desync-waits-for-confirmation', await evaluate(client, `window.__toolbarCalls.length === ${beforeDesync}`))
+  await evaluate(client, `${resetButton}.click()`)
+  await waitFor(client, `window.__toolbarCalls.slice(${beforeDesync}).some(([command]) => command === 'branch_checkout_at')`, 'confirmed remote checkout reset')
   assertUI('graph-remote-desync-resets-local', await evaluate(client, `(() => {
     const calls = window.__toolbarCalls.slice(${beforeDesync})
     return calls.some(([command, args]) => command === 'branch_checkout_at' && args.request.name === 'behind' && args.request.start === 'refs/remotes/origin/behind')

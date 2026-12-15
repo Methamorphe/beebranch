@@ -228,6 +228,10 @@ const messages = {
   'workbench.checkout.remoteTitle': '{remote} is already represented by {branch}',
   'workbench.checkout.switchExisting': 'Switch to {branch}',
   'workbench.checkout.moveExisting': 'Move {branch} onto {remote}',
+  'workbench.checkout.resetTitle': 'Reset {branch} to {remote}',
+  'workbench.checkout.resetConsequence':
+    'Moves the local branch {branch} to the commit at {remote} and checks it out. Commits unique to {branch} will no longer be on that branch. Uncommitted changes are stashed.',
+  'workbench.checkout.resetConfirm': 'Reset Local to Here',
   'workbench.checkout.createOther': 'Create {name}',
   'workbench.checkout.otherName': 'Other local branch',
 

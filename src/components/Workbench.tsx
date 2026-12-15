@@ -2050,12 +2050,19 @@ export function Workbench({
       return
     }
     const localBranches = refs?.entries.filter((ref) => ref.kind === 'branch') ?? []
+    const remoteName = entry.kind === 'remoteBranch' ? (entry.remote ?? entry.name.split('/')[0]!) : ''
+    const remoteBranchName = entry.kind === 'remoteBranch' ? entry.name.slice(remoteName.length + 1) : ''
+    if (entry.kind === 'remoteBranch' && !remoteBranchName) {
+      setActionError(t('workbench.error.remoteBranchNameUndetermined'))
+      return
+    }
+    const trackingBranches = entry.kind === 'remoteBranch'
+      ? localBranches.filter((ref) => ref.upstream?.replace(/^refs\/remotes\//, '') === entry.name)
+      : []
+    // A differently named active branch at the same tip would turn the requested switch into a no-op.
     const tracking =
-      entry.kind === 'branch'
-        ? undefined
-        : localBranches.find(
-            (ref) => ref.upstream?.replace(/^refs\/remotes\//, '') === entry.name,
-          )
+      trackingBranches.find((ref) => ref.name === remoteBranchName) ??
+      trackingBranches.find((ref) => !ref.isHead || ref.targetOid !== entry.targetOid)
     const operation =
       entry.kind === 'branch'
         ? ({ kind: 'checkout' as const, name: entry.name })
@@ -2064,30 +2071,27 @@ export function Workbench({
       entry.kind === 'branch'
         ? t('workbench.operationPreview.title.checkout', { target: entry.name })
         : t('workbench.operationPreview.title.checkoutDetached', { target: entry.name })
-    // A checkout Git would not refuse switches directly, including a remote
-    // whose local tracking branch can fast-forward. Local changes are stashed
-    // by the switch itself; only a blocked checkout (operation in progress,
-    // unresolved conflicts) keeps the summary.
+    // The preview checks whether Git can switch. Moving a local branch to a
+    // different commit still requires a separate reset confirmation.
     const confirmed = await confirmCheckout(repoId, {
       title,
       confirmLabel: t('workbench.operationPreview.action.checkout'),
       operation,
     })
     if (!confirmed) return
+    if (tracking && tracking.targetOid !== entry.targetOid) {
+      setRemoteCheckout({ kind: 'reset', remote: entry, existing: tracking })
+      return
+    }
     if (entry.kind !== 'branch' && !tracking) {
-      const remoteName = entry.remote ?? entry.name.split('/')[0]!
-      const name = entry.name.slice(remoteName.length + 1)
-      if (!name) {
-        setActionError(t('workbench.error.remoteBranchNameUndetermined'))
-        return
-      }
-      const existing = localBranches.find((ref) => ref.name === name)
+      const existing = localBranches.find((ref) => ref.name === remoteBranchName)
       if (existing) {
         const taken = new Set(localBranches.map((ref) => ref.name))
         setRemoteCheckout({
+          kind: 'collision',
           remote: entry,
           existing,
-          altName: suggestLocalName(`${name}-${remoteName}`, taken),
+          altName: suggestLocalName(`${remoteBranchName}-${remoteName}`, taken),
         })
         return
       }
@@ -2104,17 +2108,11 @@ export function Workbench({
       } else if (tracking) {
         if (tracking.isHead && tracking.targetOid === entry.targetOid) return
         activeBranch = tracking.name
-        if (tracking.targetOid === entry.targetOid) {
-          checkout = await branchCheckout({ repoId, name: tracking.name })
-        } else {
-          checkout = await branchCheckoutAt({ repoId, name: tracking.name, start: entry.fullName })
-        }
+        checkout = await branchCheckout({ repoId, name: tracking.name })
       } else {
-        const remoteName = entry.remote ?? entry.name.split('/')[0]!
-        const name = entry.name.slice(remoteName.length + 1)
-        activeBranch = name
-        checkout = await branchCheckoutAt({ repoId, name, start: entry.fullName })
-        await branchUpstream({ repoId, branch: name, upstream: entry.name })
+        activeBranch = remoteBranchName
+        checkout = await branchCheckoutAt({ repoId, name: remoteBranchName, start: entry.fullName })
+        await branchUpstream({ repoId, branch: remoteBranchName, upstream: entry.name })
       }
       const stashNote = checkout ? checkoutStashMessage(checkout.data) : null
       setActionNotice(
@@ -2133,7 +2131,7 @@ export function Workbench({
 
   const finishRemoteCheckout = async (mode: 'switch' | 'move' | 'create', altName = '') => {
     const pending = remoteCheckout
-    if (!repoId || !pending) return
+    if (!repoId || !pending || checkoutPending.current) return
     const branch = mode === 'create' ? altName.trim() : pending.existing.name
     if (!branch) return
     if (
@@ -2143,6 +2141,7 @@ export function Workbench({
       setActionError(t('workbench.error.localNameTaken', { name: branch }))
       return
     }
+    checkoutPending.current = true
     setCheckoutBusy(true)
     setActionError(null)
     try {
@@ -2151,7 +2150,9 @@ export function Workbench({
         checkout = await branchCheckout({ repoId, name: branch })
       } else {
         checkout = await branchCheckoutAt({ repoId, name: branch, start: pending.remote.fullName })
-        await branchUpstream({ repoId, branch, upstream: pending.remote.name })
+        if (pending.kind === 'collision') {
+          await branchUpstream({ repoId, branch, upstream: pending.remote.name })
+        }
       }
       setRemoteCheckout(null)
       const stashNote = checkoutStashMessage(checkout.data)
@@ -2163,6 +2164,7 @@ export function Workbench({
     } catch (cause) {
       setActionError(errorMessage(cause))
     } finally {
+      checkoutPending.current = false
       setCheckoutBusy(false)
       onMutated()
     }
