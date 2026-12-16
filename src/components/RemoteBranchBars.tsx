@@ -6,17 +6,14 @@ import { ActionBar } from './ui/ActionBar'
 import { Button } from './ui/Button'
 import bar from './ui/ActionBar.module.css'
 
-/** A remote-tracking ref whose short name is already a local branch. */
 export type RemoteCheckoutRequest = {
   remote: RefEntry
   existing: RefEntry
-  altName: string
-}
+} & ({ kind: 'reset' } | { kind: 'collision'; altName: string })
 
 /**
- * Checking out `upstream/feature` when `feature` already tracks another
- * remote. The three actions keep that conflict explicit instead of failing
- * with a generic backend error.
+ * A remote checkout can move a local tracking branch or encounter a branch
+ * of the same name that tracks another remote.
  */
 export function RemoteCheckoutBar({
   request,
@@ -33,7 +30,23 @@ export function RemoteCheckoutBar({
   onMove: () => void
   onCreate: (name: string) => void
 }) {
+  const { t } = useI18n()
   if (!request) return null
+  if (request.kind === 'reset') {
+    const target = { branch: request.existing.name, remote: request.remote.name }
+    return (
+      <ConfirmBar
+        open
+        tone="danger"
+        title={t('workbench.checkout.resetTitle', target)}
+        consequence={t('workbench.checkout.resetConsequence', target)}
+        confirmLabel={t('workbench.checkout.resetConfirm')}
+        busy={busy}
+        onCancel={onCancel}
+        onConfirm={onMove}
+      />
+    )
+  }
   return (
     <RemoteCheckoutForm
       key={`${request.remote.fullName}\0${request.existing.fullName}\0${request.altName}`}
@@ -55,7 +68,7 @@ function RemoteCheckoutForm({
   onMove,
   onCreate,
 }: {
-  request: RemoteCheckoutRequest
+  request: Extract<RemoteCheckoutRequest, { kind: 'collision' }>
   busy: boolean
   onCancel: () => void
   onSwitch: () => void

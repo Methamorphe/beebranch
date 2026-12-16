@@ -9,8 +9,10 @@ import {
   assembleRegions,
   choiceKind,
   countMarkers,
+  firstMarkerLine,
   pairConflictLines,
   presetChoice,
+  regionSpans,
   sideNames,
   sortieWindow,
 } from '../src/components/conflictResolution.ts'
@@ -55,6 +57,13 @@ const full = assembleRegions(working, regions, {
 })
 assert.equal(full, 'name: app\nversion: 1.13\nsdk: 3\na\nb\n')
 assert.equal(countMarkers(full), 0)
+
+// The same selected order reaches the output preview and the saved file.
+const reversed = { 0: { ...presetChoice(regions[0], 'both'), theirsFirst: true } }
+assert.ok(assembleRegions(working, regions, reversed).startsWith('name: app\nversion: 1.28\nversion: 1.13\n'))
+assert.deepEqual(sortieWindow(working, regions, reversed, 0)
+  .filter((line) => line.role === 'focus').map((line) => line.text), ['version: 1.28', 'version: 1.13'])
+
 
 // Choice kinds round-trip, and partial line picks read as custom.
 for (const kind of ['ours', 'theirs', 'both'] as const) {
@@ -108,5 +117,19 @@ const waiting = sortieWindow(working, regions, {}, 0)
 assert.equal(waiting.find((line) => line.role === 'pending')?.number, 2)
 assert.equal(waiting.find((line) => line.role === 'pending')?.end, 6)
 assert.equal(waiting.some((line) => line.role === 'focus'), false)
+
+// Editor focus: spans match the assembled text, whatever was decided before.
+const spansUndecided = regionSpans(regions, {})
+assert.deepEqual(spansUndecided[0], { start: 2, end: 6 })
+assert.deepEqual(spansUndecided[1], { start: 8, end: 12 })
+const picked = { 0: presetChoice(regions[0], 'ours') }
+const spansPicked = regionSpans(regions, picked)
+assert.deepEqual(spansPicked[0], { start: 2, end: 2 })
+assert.deepEqual(spansPicked[1], { start: 4, end: 8 })
+const assembled = assembleRegions(working, regions, picked).split('\n')
+assert.equal(assembled[spansPicked[0].start - 1], 'version: 1.13')
+assert.equal(assembled[spansPicked[1].start - 1], '<<<<<<< Updated upstream')
+assert.equal(firstMarkerLine(assembleRegions(working, regions, picked)), 4)
+assert.equal(firstMarkerLine('no markers\nhere'), null)
 
 console.log('conflict-resolution-check: ok')

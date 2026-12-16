@@ -3,20 +3,34 @@
 .filter { width:100%; min-width:0; padding:4px 7px; height:28px; border-color:transparent; background:transparent; font-size:12px; }
 .filter:focus { border-color:var(--border-strong); background:var(--bg); }
 .ignoredToggle { display:flex; align-items:center; gap:8px; padding:8px; color:var(--muted-strong); font-size:13px; }
-.fileList { flex:1; display:flex; flex-direction:column; min-height:170px; overflow:hidden; }
+.fileList { flex:1; display:flex; flex-direction:column; min-height:170px; overflow:auto; }
 .bulkBar { display:flex; align-items:center; gap:5px; padding:5px 10px; border-block:1px solid var(--border); background:var(--surface-raised); font-size:12px; }
 .bulkBar strong { min-width:0; margin-right:auto; overflow:hidden; color:var(--text); font-size:12px; text-overflow:ellipsis; white-space:nowrap; }
 .bulkBar button { min-height:25px; padding:2px 7px; border:1px solid var(--border-strong); font-size:11px; }
 .bulkBar button:hover:not(:disabled) { border-color:var(--muted); }
 .clearSelection { width:25px; padding:0 !important; font-size:16px !important; line-height:1; }
-.fileGroup { flex:1; min-height:64px; overflow:auto; }
+.fileGroup { flex:1 1 0px; display:flex; flex-direction:column; min-height:72px; overflow:auto; }
+/* A collapsed section shrinks to its heading; open ones share the rest by weight. */
+.fileGroup[data-collapsed='true'] { flex:none; min-height:0; overflow:hidden; }
+.sectionBody { flex:1 0 auto; display:flex; flex-direction:column; min-height:0; }
+.sectionBody[hidden] { display:none; }
+.commitSection > .sectionBody { flex:1 1 auto; }
+.commitSection, .commitFallback { border-top:1px solid var(--border); }
+.commitFallback { flex:none; }
+.sectionToggle { flex:none; display:grid; place-items:center; width:18px; height:18px; margin:0 -4px 0 0; padding:0 !important; border:0 !important; border-radius:4px; color:var(--muted); background:transparent; }
+.sectionToggle:hover { color:var(--text); background:var(--surface-raised); }
+.sectionToggle:focus-visible { outline:2px solid var(--accent-text); outline-offset:-1px; }
+.groupHeading h2 { cursor:pointer; user-select:none; }
+/* Splitter between two open sections: a 7px grab zone over a 1px line. */
+.sectionResizer { flex:none; height:7px; margin:-3px 0; z-index:2; }
 .groupHeading { position:sticky; top:0; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:6px; min-height:32px; padding:0 8px; background:var(--surface); }
 .groupTitle { display:flex; align-items:center; gap:8px; min-width:0; }
 .groupSelect { flex:none; width:13px; height:13px; margin:0; padding:0; accent-color:var(--accent); }
 .groupHeading h2 { margin:0; color:var(--muted-strong); font-size:13px; font-weight:600; }
 .groupHeading h2 span { margin-left:5px; color:var(--muted); font-size:12px; font-weight:400; }
 .groupHeading button { padding:3px 6px; border:1px solid var(--border-strong); color:var(--muted-strong); font-size:11px; }
-.fileGroup + .fileGroup { border-top:1px solid var(--border); margin-top:6px; }
+.fileGroup + .fileGroup { border-top:1px solid var(--border); }
+.sectionResizer + .fileGroup { border-top:0; }
 .fileRow { display:flex; align-items:center; gap:8px; height:32px; padding:0 8px; }
 .fileRow:hover { background:var(--surface-raised); }
 .fileRow[data-selected='true'], .fileRow[data-checked='true'], .fileRow[data-menu='true'] { background:var(--accent-soft); }
@@ -38,7 +52,9 @@
 .state[data-kind='untracked'] { color:var(--success); }
 .state[data-kind='unmerged'] { color:var(--error); }
 .filePath { display:flex; align-items:center; flex:1; min-width:0; padding:0; text-align:left; font:13px/16px var(--sans); font-weight:400; }
-.folder { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--path-directory); }
+/* Clip the start of a long folder so the parent closest to the file stays
+   visible; <bdi> keeps the path itself left-to-right. */
+.folder { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--path-directory); direction:rtl; text-align:left; }
 .filename { flex-shrink:0; max-width:85%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); font-weight:600; }
 .filePath:hover:not(:disabled) { background:none; }
 .stage { flex:none; width:24px; min-height:26px; padding:0 4px; color:var(--muted); font-size:16px; }
@@ -56,3 +72,28 @@
 .clean > span { display:grid; place-items:center; width:32px; height:32px; border-radius:50%; background:var(--success-soft); color:var(--success); }
 .clean strong { color:var(--text); font-size:14px; }
 .clean p { max-width:240px; margin:0; font-size:13px; }
+
+@media (width > 700px) and (height > 720px) {
+  .commitSection {
+    max-height: 238px;
+  }
+}
+
+@media (max-width: 700px), (max-height: 720px) {
+  .fileList {
+    min-height: 0;
+  }
+
+  .fileGroup:not([data-collapsed='true']) {
+    min-height: 44px;
+  }
+
+  .fileGroup.commitSection:not([data-collapsed='true']) {
+    min-height: 174px;
+    max-height: 174px;
+  }
+
+  .commitSection > .groupHeading {
+    min-height: 28px;
+  }
+}

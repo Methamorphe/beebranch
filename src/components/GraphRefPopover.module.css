@@ -6,8 +6,9 @@
 .reference { display:flex; align-items:center; gap:7px; width:100%; min-height:24px; padding:3px 6px; text-align:left; font-size:12px; line-height:1.35; }
 .reference > svg { flex:none; width:14px; height:14px; color:var(--accent-text); }
 .reference > span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.reference:disabled { opacity:1; color:var(--muted); cursor:default; }
-.reference:disabled > svg { color:var(--muted); }
+.reference:disabled, .reference[aria-disabled="true"] { opacity:1; color:var(--muted); cursor:default; }
+.reference:disabled > svg, .reference[aria-disabled="true"] > svg { color:var(--muted); }
+.reference[aria-disabled="true"]:hover { background:none; }
 .reference[data-current='true'] {
   color: var(--accent-text);
   background: var(--accent-soft);

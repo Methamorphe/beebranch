@@ -5,6 +5,7 @@ export type PushRejection = {
   repoId: string
   remote: string
   branch: string
+  sourceBranch?: string
 }
 
 /**

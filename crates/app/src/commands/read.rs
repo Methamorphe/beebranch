@@ -105,8 +105,18 @@ pub async fn graph_page(
     all_refs: Option<bool>,
 ) -> Result<GraphPage, AppError> {
     let session = state.session(&repo_id)?;
+    let store = state.store.clone();
     let (page, rows) = tauri::async_runtime::spawn_blocking(move || {
-        session.graph_page_scoped(&request, revision.as_deref(), all_refs.unwrap_or(false))
+        let (mut page, rows) =
+            session.graph_page_scoped(&request, revision.as_deref(), all_refs.unwrap_or(false))?;
+        for (commit, row) in page.items.iter_mut().zip(&rows) {
+            if row.stash.is_some() {
+                if let Some(name) = super::stash::label(&store, &session, &commit.sha) {
+                    commit.subject = name;
+                }
+            }
+        }
+        Ok::<_, AppError>((page, rows))
     })
     .await
     .map_err(join_error)??;
@@ -126,9 +136,16 @@ pub async fn commit_get(
     sha: String,
 ) -> Result<Generation<CommitDetail>, AppError> {
     let session = state.session(&repo_id)?;
+    let store = state.store.clone();
     let (detail, generation) = tauri::async_runtime::spawn_blocking(move || {
         let generation = session.generation();
-        session.commit(&sha).map(|detail| (detail, generation))
+        let mut detail = session.commit(&sha)?;
+        if detail.stash.is_some() {
+            if let Some(name) = super::stash::label(&store, &session, &sha) {
+                detail.summary.subject = name;
+            }
+        }
+        Ok::<_, AppError>((detail, generation))
     })
     .await
     .map_err(join_error)??;

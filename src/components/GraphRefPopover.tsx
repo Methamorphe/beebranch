@@ -44,7 +44,7 @@ function BranchMarks({ branch, remoteUrls }: { branch: DropBranch; remoteUrls?: 
   )
 }
 
-export function GraphRefPopover({ anchor, entries, remoteUrls, disabled, onCheckout, onClose, onEnter, onLeave, onHoverRef, elementRef }: {
+export function GraphRefPopover({ anchor, entries, remoteUrls, disabled, onCheckout, onClose, onEnter, onLeave, onHoverRef, onRefMenu, elementRef }: {
   anchor: RefAnchor
   entries: RefEntry[]
   remoteUrls?: readonly GraphRemoteUrl[]
@@ -54,6 +54,8 @@ export function GraphRefPopover({ anchor, entries, remoteUrls, disabled, onCheck
   onEnter: () => void
   onLeave: () => void
   onHoverRef: (raw: string | null) => void
+  /** Opens the app's branch menu, the same one a chip on the graph opens. */
+  onRefMenu?: (entry: RefEntry, x: number, y: number) => void
   elementRef: RefObject<HTMLDivElement | null>
 }) {
   const { t } = useI18n()
@@ -73,22 +75,35 @@ export function GraphRefPopover({ anchor, entries, remoteUrls, disabled, onCheck
   const branches = dropBranchesFromRefs(decorated.flatMap(({ entry }) => (entry && (entry.kind === 'branch' || entry.kind === 'remoteBranch') ? [entry] : [])))
   const tags = groupByBranchName(decorated, (item) => item.entry).find((group) => group.name === '')?.items ?? []
   return createPortal(<div ref={elementRef} className={styles.popup} role="group" aria-label={t('graph.popover.aria')} onPointerEnter={onEnter} onPointerLeave={onLeave} onBlur={(event) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) onLeave() }}
-    onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}>
+    onKeyDown={(event) => { if (event.key === 'Escape') { event.stopPropagation(); onClose() } }}
+    // Never the WebView's native menu (Look Up, Translate…) over these rows.
+    onContextMenu={(event) => event.preventDefault()}>
     {branches.map((branch) => {
       const entry = branch.target
       const checkoutable = isCheckoutableRef(entry)
       const kind = graphRefKind(entry.fullName, entry)
       const kindLabel = entry.isHead ? t('graph.ref.kind.active') : branch.local ? t('graph.ref.kind.local') : t('graph.ref.kind.remote')
       const hoverRaw = decorated.find((item) => item.entry?.fullName === entry.fullName)?.raw ?? entry.name
-      return <button key={entry.fullName} type="button" className={styles.reference} data-ref={hoverRaw} data-kind={kind} disabled={disabled || !checkoutable || entry.isHead}
+      const inactive = disabled || !checkoutable || entry.isHead
+      // aria-disabled, not disabled: a disabled button gets no mouse events,
+      // so a right click on the current branch would never reach the menu.
+      return <button key={entry.fullName} type="button" className={styles.reference} data-ref={hoverRaw} data-kind={kind} aria-disabled={inactive || undefined}
         title={entry.isHead ? t('graph.popover.head') : checkoutable ? t('graph.popover.checkout') : t('graph.popover.symbolic')}
         aria-label={`${branch.name} · ${kindLabel}`}
         onPointerEnter={() => onHoverRef(hoverRaw)}
         onPointerLeave={() => onHoverRef(null)}
         onFocus={() => onHoverRef(hoverRaw)}
         onBlur={() => onHoverRef(null)}
-        onDoubleClick={() => { if (checkoutable) onCheckout(entry.fullName) }}
-        onKeyDown={(event) => { if (checkoutable && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onCheckout(entry.fullName) } }}>
+        onDoubleClick={() => { if (!inactive) onCheckout(entry.fullName) }}
+        onKeyDown={(event) => {
+          if (!inactive && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onCheckout(entry.fullName) }
+          else if (onRefMenu && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+            event.preventDefault()
+            const rect = event.currentTarget.getBoundingClientRect()
+            onRefMenu(entry, rect.left + 24, rect.bottom)
+          }
+        }}
+        onContextMenu={(event) => { event.preventDefault(); onRefMenu?.(entry, event.clientX, event.clientY) }}>
         <ViewIcon view="branch" /><span>{branch.name}</span>
         <BranchMarks branch={branch} remoteUrls={remoteUrls} />
       </button>
@@ -96,7 +111,7 @@ export function GraphRefPopover({ anchor, entries, remoteUrls, disabled, onCheck
     {tags.map(({ raw, entry, key }) => {
       const kind = graphRefKind(raw, entry)
       const label = graphRefLabel(raw)
-      return <button key={key} type="button" className={styles.reference} data-ref={raw} data-kind={kind} disabled
+      return <button key={key} type="button" className={styles.reference} data-ref={raw} data-kind={kind} aria-disabled
         title={t('graph.popover.tag')}
         aria-label={`${label} · ${t('graph.ref.kind.tag')}`}>
         <ViewIcon view="tags" /><span>{label}</span>

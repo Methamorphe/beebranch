@@ -92,6 +92,22 @@ impl AppPaths {
     }
 }
 
+pub(crate) const GIT_EXECUTABLE_PREFERENCE: &str = "git.executable";
+
+pub(crate) fn validate_git_executable(
+    path: &std::path::Path,
+    cwd: &std::path::Path,
+) -> Result<(GitRunner, GitCapability), AppError> {
+    if !path.is_absolute() {
+        return Err(AppError::invalid_input(
+            "Choisissez le chemin absolu de Git.",
+        ));
+    }
+    let runner = GitRunner::new(beebranch_git::GitProgram::from_path(path))?;
+    let capability = GitCapability::detect(&runner, cwd)?;
+    Ok((runner, capability))
+}
+
 /// Shared application state managed by Tauri.
 pub struct AppState {
     pub paths: AppPaths,
@@ -100,6 +116,7 @@ pub struct AppState {
     pub sessions: Arc<SessionRegistry>,
     pub runner: Option<GitRunner>,
     pub runner_error: Option<AppError>,
+    pub git_executable_fallback: Option<String>,
     pub capability: Option<GitCapability>,
     pub interrupted: Mutex<Vec<OperationRecord>>,
     /// Shared so the background OAuth refresher can rotate the token of the
@@ -255,15 +272,30 @@ fn build_state_inner(
     github_secrets: Arc<dyn SecretStore>,
     azure_secrets: Arc<dyn SecretStore>,
 ) -> AppState {
-    let (runner, runner_error) = match GitRunner::detect() {
-        Ok(runner) => (Some(runner), None),
-        Err(error) => (None, Some(AppError::from(error))),
+    let configured = store
+        .preference(GIT_EXECUTABLE_PREFERENCE)
+        .ok()
+        .flatten()
+        .filter(|path| !path.is_empty());
+    let custom = configured
+        .as_ref()
+        .map(|path| validate_git_executable(std::path::Path::new(path), &paths.data_dir));
+    let git_executable_fallback = custom
+        .as_ref()
+        .and_then(|result| result.as_ref().err())
+        .map(|error| error.message.to_string());
+    let (runner, runner_error, capability) = match custom {
+        Some(Ok((runner, capability))) => (Some(runner), None, Some(capability)),
+        _ => match GitRunner::detect() {
+            Ok(runner) => {
+                let capability = GitCapability::detect(&runner, &paths.data_dir)
+                    .map_err(|error| tracing::warn!(%error, "Git capability detection failed"))
+                    .ok();
+                (Some(runner), None, capability)
+            }
+            Err(error) => (None, Some(AppError::from(error)), None),
+        },
     };
-    let capability = runner.as_ref().and_then(|runner| {
-        GitCapability::detect(runner, &paths.data_dir)
-            .map_err(|error| tracing::warn!(%error, "Git capability detection failed"))
-            .ok()
-    });
 
     AppState {
         paths,
@@ -272,6 +304,7 @@ fn build_state_inner(
         sessions: Arc::new(SessionRegistry::new()),
         runner,
         runner_error,
+        git_executable_fallback,
         capability,
         interrupted: Mutex::new(Vec::new()),
         gitlab: Arc::new(Mutex::new(None)),

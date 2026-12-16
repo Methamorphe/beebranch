@@ -41,10 +41,12 @@ pub struct OperationPreview {
     pub deletions: u32,
     pub conflict_check: ConflictCheck,
     pub conflicted_files: Vec<String>,
-    /// Local changes would be stashed by the operation (checkout).
+    /// Local changes would be stashed by the operation.
     pub stashes_local_changes: bool,
     /// The remote branch is unknown: the first push creates it.
     pub upstream_missing: bool,
+    pub pull_heads: Option<PullHeads>,
+    pub pull_fast_forward: bool,
     /// Set when the operation would refuse to run right now.
     pub blocked_reason: Option<String>,
 }
@@ -61,9 +63,20 @@ impl Default for OperationPreview {
             conflicted_files: Vec::new(),
             stashes_local_changes: false,
             upstream_missing: false,
+            pull_heads: None,
+            pull_fast_forward: false,
             blocked_reason: None,
         }
     }
+}
+
+/// Commit pair reviewed by the user for a pull.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullHeads {
+    pub local: String,
+    pub local_branch: Option<String>,
+    pub remote: String,
 }
 
 /// Operation described by the confirmation bar.
@@ -81,6 +94,8 @@ pub enum PreviewOperation {
     Push {
         remote: String,
         branch: String,
+        #[serde(default)]
+        source: Option<String>,
     },
     Merge {
         source: String,
@@ -128,19 +143,21 @@ pub fn operation(
         PreviewOperation::Pull { remote, branch } => {
             validate_remote(remote)?;
             log::validate_revision(branch)?;
-            if dirty_tracked {
-                preview.blocked_reason = Some(
-                    "Des modifications locales empêchent le pull. Committez ou stashez vos modifications."
-                        .to_owned(),
-                );
+            if status.counts.conflicted > 0 {
+                preview.blocked_reason =
+                    Some("Résolvez les conflits en cours avant de lancer le pull.".to_owned());
             }
-            let Some(upstream) = upstream_of(runner, worktree, branch, remote) else {
+            preview.stashes_local_changes = status.counts.is_dirty() && !status.branch.unborn;
+            let Some(heads) = pull_heads(runner, worktree, remote, branch) else {
                 preview.upstream_missing = true;
                 preview.blocked_reason = Some(format!(
                     "La branche {remote}/{branch} est inconnue : lancez un fetch avant le pull."
                 ));
                 return Ok(preview);
             };
+            let upstream = heads.remote.clone();
+            preview.pull_heads = Some(heads);
+            preview.pull_fast_forward = crate::sync::pull_allows_fast_forward(runner, worktree)?;
             preview.commits = count(runner, worktree, &format!("HEAD..{upstream}"))?;
             preview.behind = count(runner, worktree, &format!("{upstream}..HEAD"))?;
             let (files, additions, deletions) =
@@ -157,7 +174,11 @@ pub fn operation(
                 &mut preview,
             )?;
         }
-        PreviewOperation::Push { remote, branch } => {
+        PreviewOperation::Push {
+            remote,
+            branch,
+            source,
+        } => {
             validate_remote(remote)?;
             log::validate_revision(branch)?;
             let upstream =
@@ -166,10 +187,14 @@ pub fn operation(
                 preview.upstream_missing = true;
                 return Ok(preview);
             };
-            preview.commits = count(runner, worktree, &format!("{upstream}..HEAD"))?;
-            preview.behind = count(runner, worktree, &format!("HEAD..{upstream}"))?;
+            let source = source
+                .clone()
+                .unwrap_or_else(|| format!("refs/heads/{branch}"));
+            log::validate_revision(&source)?;
+            preview.commits = count(runner, worktree, &format!("{upstream}..{source}"))?;
+            preview.behind = count(runner, worktree, &format!("{source}..{upstream}"))?;
             let (files, additions, deletions) =
-                diff_stats(runner, worktree, &[format!("{upstream}...HEAD")])?;
+                diff_stats(runner, worktree, &[format!("{upstream}...{source}")])?;
             preview.files = files;
             preview.additions = additions;
             preview.deletions = deletions;
@@ -391,6 +416,17 @@ fn diff_stats(
     Ok(numstat_totals(&outcome.stdout.text_lossy()))
 }
 
+/// Trees to compare for one commit. A merge commit is compared with its
+/// first parent, the side `cherry-pick -m 1` applies; `diff-tree` on the
+/// merge alone prints nothing.
+fn commit_trees(runner: &GitRunner, worktree: &Path, sha: &str) -> Result<Vec<String>, AppError> {
+    Ok(if crate::history::is_merge_commit(runner, worktree, sha)? {
+        vec![format!("{sha}^1"), sha.to_owned()]
+    } else {
+        vec![sha.to_owned()]
+    })
+}
+
 fn commit_stats(
     runner: &GitRunner,
     worktree: &Path,
@@ -403,7 +439,7 @@ fn commit_stats(
             .arg("-r")
             .arg("--root")
             .arg("--no-renames")
-            .arg(sha),
+            .args(commit_trees(runner, worktree, sha)?),
     )?;
     let outcome = outcome.ensure_success()?;
     Ok(numstat_totals(&outcome.stdout.text_lossy()))
@@ -417,7 +453,7 @@ fn changed_paths(runner: &GitRunner, worktree: &Path, sha: &str) -> Result<Vec<S
             .arg("-r")
             .arg("--root")
             .arg("--no-renames")
-            .arg(sha),
+            .args(commit_trees(runner, worktree, sha)?),
     )?;
     let outcome = outcome.ensure_success()?;
     Ok(outcome
@@ -449,9 +485,17 @@ fn numstat_totals(text: &str) -> (u32, u32, u32) {
     (files, additions, deletions)
 }
 
-fn upstream_of(runner: &GitRunner, worktree: &Path, branch: &str, remote: &str) -> Option<String> {
-    resolve_opt(runner, worktree, &format!("refs/remotes/{remote}/{branch}"))
-        .or_else(|| resolve_opt(runner, worktree, &format!("{branch}@{{upstream}}")))
+pub fn pull_heads(
+    runner: &GitRunner,
+    worktree: &Path,
+    remote: &str,
+    branch: &str,
+) -> Option<PullHeads> {
+    Some(PullHeads {
+        local: resolve_opt(runner, worktree, "HEAD")?,
+        local_branch: read_status(runner, worktree, Some(0)).ok()?.branch.head,
+        remote: resolve_opt(runner, worktree, &format!("refs/remotes/{remote}/{branch}"))?,
+    })
 }
 
 fn resolve(runner: &GitRunner, worktree: &Path, revision: &str) -> Result<String, AppError> {

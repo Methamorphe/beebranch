@@ -16,8 +16,6 @@ use crate::commands::gitlab_mr::{CreateMrInput, MrPageInput, RepoLinkDto};
 use crate::error::{github_error, store_error};
 use crate::state::AppState;
 
-const PROVIDER: &str = "github";
-
 pub(crate) fn client(state: &AppState) -> Result<GithubClient, AppError> {
     state
         .github
@@ -149,7 +147,11 @@ fn store_link(
         verified_at: beebranch_core::now_unix(),
     };
     state.store.set_repo_link(&link).map_err(store_error)?;
-    Ok(link)
+    Ok(state
+        .store
+        .repo_link_for_instance(repo_id, instance)
+        .map_err(store_error)?
+        .unwrap_or(link))
 }
 
 /// Resolve and store the GitHub repository that owns `remote_urls`.
@@ -164,14 +166,14 @@ pub(crate) async fn ensure_repo_link(
     repo_id: &str,
     remote_urls: &[String],
 ) -> Result<Option<RepoLink>, AppError> {
+    let instance = instance_row(state)?;
     if let Some(link) = state
         .store
-        .repo_link_for(repo_id, PROVIDER)
+        .repo_link_for_instance(repo_id, &instance.id)
         .map_err(store_error)?
     {
         return Ok(Some(link));
     }
-    let instance = instance_row(state)?;
     let Some(host) = instance_host(&instance) else {
         return Ok(None);
     };
@@ -263,10 +265,10 @@ fn scope_of(input: &MrPageInput) -> PullRequestScope {
     }
 }
 
-fn linked_project(state: &AppState, repo_id: &str) -> Option<u64> {
+fn linked_project(state: &AppState, repo_id: &str, instance: &str) -> Option<u64> {
     state
         .store
-        .repo_link_for(repo_id, PROVIDER)
+        .repo_link_for_instance(repo_id, instance)
         .ok()
         .flatten()
         .map(|link| link.project_id)
@@ -336,9 +338,12 @@ pub fn github_repo_link_get(
     state: State<'_, AppState>,
     repo_id: String,
 ) -> Result<Option<RepoLinkDto>, AppError> {
+    let Ok(instance) = instance_id(&state) else {
+        return Ok(None);
+    };
     let link = state
         .store
-        .repo_link_for(&repo_id, PROVIDER)
+        .repo_link_for_instance(&repo_id, &instance)
         .map_err(store_error)?;
     Ok(link.map(|link| link_dto(&state, &link)))
 }
@@ -378,7 +383,7 @@ pub async fn github_pr_page(
         input
             .repo_id
             .as_deref()
-            .and_then(|repo_id| linked_project(&state, repo_id))
+            .and_then(|repo_id| linked_project(&state, repo_id, &instance))
     });
     let repo = match project_id {
         Some(id) => Some(resolve_repo_ref(&state, &client, &instance, id).await?),
@@ -498,9 +503,10 @@ pub async fn github_pr_create(
             "les branches source et cible doivent être différentes".to_owned(),
         ));
     }
+    let instance = instance_id(&state)?;
     let project_id = input
         .project_id
-        .or_else(|| linked_project(&state, &input.repo_id))
+        .or_else(|| linked_project(&state, &input.repo_id, &instance))
         .ok_or_else(|| {
             AppError::new(
                 "github.project_not_linked",
@@ -509,7 +515,6 @@ pub async fn github_pr_create(
             )
             .with_remediation("Associez le dépôt à un projet GitHub.")
         })?;
-    let instance = instance_id(&state)?;
     let session = state.session(&input.repo_id)?;
 
     // A source branch must exist on the remote before GitHub can accept the PR.
@@ -635,7 +640,7 @@ mod tests {
         assert_eq!(
             state
                 .store
-                .repo_link_for("repo_1", PROVIDER)
+                .repo_link_for("repo_1", "github")
                 .expect("stored"),
             Some(link.clone())
         );
@@ -663,7 +668,7 @@ mod tests {
         assert!(link.is_none());
         assert!(state
             .store
-            .repo_link_for("repo_1", PROVIDER)
+            .repo_link_for("repo_1", "github")
             .expect("stored")
             .is_none());
     }
