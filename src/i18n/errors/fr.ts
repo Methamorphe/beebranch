@@ -90,6 +90,16 @@ const errors = {
     remediation:
       "Lisez le motif dans les détails : une branche protégée ou un hook peut bloquer l'envoi.",
   },
+  'history.preview_outdated': { message: 'Les branches ont changé depuis l’aperçu.' },
+  'git.pull_preview_outdated': { message: 'Le dépôt a changé depuis l’aperçu du pull.', remediation: 'Relancez le pull pour revoir les changements.' },
+  'git.pull_stash_restore_failed': {
+    message: 'Pull terminé, mais les modifications locales restent dans le stash {sha}.',
+    remediation: 'Résolvez les conflits ou terminez l’opération en cours, puis vérifiez le stash avant de le réappliquer.',
+  },
+  'git.pull_stash_retained': {
+    message: 'Pull interrompu. Les modifications locales sont conservées dans le stash {sha}.',
+    remediation: 'Résolvez les conflits ou terminez l’opération en cours, puis vérifiez le stash avant de le réappliquer.',
+  },
   'git.unresolved_conflicts': {
     message: 'Il reste des conflits à résoudre.',
     remediation: "Corrigez les fichiers signalés, puis continuez l'opération.",
@@ -618,6 +628,7 @@ const errors = {
   'remote.url_has_credentials': { message: 'L’URL du remote ne doit pas contenir de mot de passe.', remediation: 'Utilisez un credential helper ou une clé SSH ; aucun secret n’est stocké dans l’URL.' },
   'repo.closed': { message: 'La session de dépôt est fermée.', remediation: 'Rouvrez le dépôt depuis l’écran d’accueil.' },
   'search.content_failed': { message: 'La recherche de contenu a échoué.' },
+  'stash.file_collision': { message: 'Le fichier {path} contient des modifications locales.' },
   'stash.apply_failed': { message: 'Le stash n’a pas pu être appliqué.', remediation: 'Résolvez l’état du dépôt puis réessayez.' },
   'submodule.url_has_credentials': { message: 'L’URL du sous-module ne doit pas contenir de mot de passe.' },
   'tag.create_failed': { message: 'Le tag n’a pas pu être créé.', remediation: 'Vérifiez que le nom est valide et n’existe pas déjà ; le détail contient la sortie Git.' },

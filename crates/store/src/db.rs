@@ -195,6 +195,13 @@ pub(crate) fn migrate(connection: &mut Connection) -> Result<(), StoreError> {
         }
         let transaction = connection.transaction()?;
         transaction.execute_batch(statement)?;
+        if version == 1 {
+            transaction.execute(
+                "INSERT OR IGNORE INTO preferences (key, value, updated_at)
+                 VALUES ('git.autoFetchMinutes', '1', ?1)",
+                [beebranch_core::now_unix()],
+            )?;
+        }
         transaction.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             rusqlite::params![version, beebranch_core::now_unix()],

@@ -2,11 +2,8 @@
  * Candidates for the branch menu's upstream selector, and the remotes a push
  * can address without changing that tracking upstream.
  *
- * Setting an upstream names which remote copy this local branch tracks
- * (`origin/main`, `github/main`). The selector therefore lists that same
- * branch on each remote, not every remote-tracking ref in the repository.
- * A push destination is every remote of the repository: the branch can be
- * published there under its own name while the tracking upstream stays put.
+ * A branch tracks one remote ref. The selector prioritizes the current
+ * upstream and matching branch names across remotes.
  */
 
 import type { RefEntry } from '../types/git'
@@ -28,28 +25,26 @@ export function isCurrentUpstream(upstream: string | undefined, remote: RefEntry
   return upstream === remote.fullName || upstream === remote.name
 }
 
-/**
- * Remote-tracking branches that are copies of `localName` on a remote.
- * Symbolic refs (`origin/HEAD`) are dropped: they name no branch of their own.
- */
-export function upstreamChoices(entries: RefEntry[], localName: string): RefEntry[] {
+/** Show real remote branches, giving the current upstream and same-name refs priority. */
+export function upstreamChoices(entries: RefEntry[], localName: string, upstream?: string): RefEntry[] {
+  const priority = (entry: RefEntry) => isCurrentUpstream(upstream, entry) ? 0
+    : remoteTrackingBranchName(entry) === localName ? 1 : 2
   return entries
-    .filter((entry) => {
-      if (entry.kind !== 'remoteBranch' || entry.symref) return false
-      const short = remoteTrackingBranchName(entry)
-      return short === localName && short !== 'HEAD'
-    })
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .filter((entry) => entry.kind === 'remoteBranch' && !entry.symref && remoteTrackingBranchName(entry) !== 'HEAD')
+    .sort((a, b) => priority(a) - priority(b) || a.name.localeCompare(b.name))
 }
 
 /** Remote named by a tracking upstream (`refs/remotes/origin/main` → `origin`). */
 export function trackingRemoteName(upstream: string | undefined): string | undefined {
+  return splitTrackingUpstream(upstream)?.remote
+}
+
+export function splitTrackingUpstream(upstream: string | undefined): { remote: string; branch: string } | undefined {
   if (!upstream) return undefined
   const short = upstream.replace(/^refs\/remotes\//, '')
   const slash = short.indexOf('/')
   if (slash <= 0 || slash === short.length - 1) return undefined
-  return short.slice(0, slash)
+  return { remote: short.slice(0, slash), branch: short.slice(slash + 1) }
 }
 
 /** Local branch whose upstream is this remote-tracking ref, when one exists. */
@@ -97,24 +92,25 @@ export function pushDestinations(
   localName: string,
   upstream: string | undefined,
 ): PushDestination[] {
-  const tracking = trackingRemoteName(upstream)
+  const tracking = splitTrackingUpstream(upstream)
   const names = [...new Set(remotes.filter((remote) => remote.length > 0))]
   names.sort((left, right) => {
-    if (left === tracking) return -1
-    if (right === tracking) return 1
+    if (left === tracking?.remote) return -1
+    if (right === tracking?.remote) return 1
     return left.localeCompare(right)
   })
   return names.map((remote) => {
+    const branch = remote === tracking?.remote ? tracking.branch : localName
     const existing = entries.find((entry) => {
       if (entry.kind !== 'remoteBranch' || entry.symref) return false
-      return entry.remote === remote && remoteTrackingBranchName(entry) === localName
+      return entry.remote === remote && remoteTrackingBranchName(entry) === branch
     })
     return {
       remote,
-      branch: localName,
-      target: `${remote}/${localName}`,
+      branch,
+      target: `${remote}/${branch}`,
       existing,
-      tracking: remote === tracking,
+      tracking: remote === tracking?.remote,
     }
   })
 }

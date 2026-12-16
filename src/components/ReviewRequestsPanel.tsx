@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight } from 'lucide-react'
+import { AppIcon } from './IconSvg'
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
 import {
-  branchCreate,
+  branchCheckout,
+  branchCheckoutAt,
   branchPreflight,
   openExternalUrl,
   refsGet,
@@ -28,6 +31,7 @@ import {
   reviewFilterSuggestions,
 } from '../lib/mrFilter'
 import { MrDetailExtras } from './MrDetailExtras'
+import { useCheckoutConfirm } from './OperationConfirm'
 import { Dialog } from './ui/Dialog'
 import p2 from './p2.module.css'
 
@@ -36,7 +40,9 @@ type Props = {
   repoId: string | null
   generation: number
   connected: boolean
-  onCheckout: (branch: string) => void
+  repositoryLink?: RepoLink | null
+  onAssociated?: (link: RepoLink) => void
+  onRepositoryChanged?: () => void
 }
 
 function pipelineTone(state: PipelineState): string {
@@ -119,9 +125,12 @@ function mrKey(mr: ForgeMergeRequest): string {
   return `${mr.projectId ?? mr.repositoryName ?? ''}:${mr.iid}`
 }
 
-export function ReviewRequestsPanel({ api, repoId, generation, connected, onCheckout }: Props) {
+export function ReviewRequestsPanel({ api, repoId, generation, connected, repositoryLink, onAssociated, onRepositoryChanged }: Props) {
   const { t } = useI18n()
-  const [link, setLink] = useState<RepoLink | null>(null)
+  const confirmBranchSwitch = useCheckoutConfirm()
+  const [ownLink, setOwnLink] = useState<RepoLink | null>(null)
+  const managedLink = repositoryLink !== undefined
+  const link = managedLink ? repositoryLink : ownLink
   const [scope, setScope] = useState<ForgeScope>('createdByMe')
   const [items, setItems] = useState<ForgeMergeRequest[]>([])
   const [nextPage, setNextPage] = useState<number | undefined>()
@@ -162,8 +171,10 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
   const [checkoutPath, setCheckoutPath] = useState('')
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   const detailRequest = useRef(0)
+  const listRequest = useRef(0)
 
   const projectId = link?.projectId
+  const repositoryScope = scope === 'project' || api.id === 'azure'
   const noun = t(api.nounKey)
   const forgeTitle = t(api.titleKey)
   const filter = useMemo(() => parseReviewFilter(filterText), [filterText])
@@ -244,15 +255,15 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
   }, [api, items, projectId])
 
   const loadLink = useCallback(async () => {
-    if (!repoId) {
+    if (!repoId || managedLink) {
       return
     }
     try {
-      setLink(await api.linkGet(repoId))
+      setOwnLink(await api.linkGet(repoId))
     } catch (cause) {
       setError(errorMessage(cause))
     }
-  }, [api, repoId])
+  }, [api, managedLink, repoId])
 
   useEffect(() => {
     void loadLink()
@@ -282,52 +293,52 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
 
   const load = useCallback(
     async (next = 1, append = false) => {
-      if (!connected) {
-        return
-      }
-      if (scope === 'project' && !projectId) {
+      const current = ++listRequest.current
+      if (!connected || (repositoryScope && !projectId)) {
         setItems([])
         setNextPage(undefined)
+        setError(null)
+        setBusy(false)
         return
       }
+      if (!append) setNextPage(undefined)
       setBusy(true)
       setError(null)
       try {
         const pageResult = await api.mrPage({
-          projectId: scope === 'project' ? projectId : undefined,
+          projectId: repositoryScope ? projectId : undefined,
           scope,
           page: next,
           perPage: 25,
-          repoId: scope === 'project' ? (repoId ?? undefined) : undefined,
+          repoId: repositoryScope ? (repoId ?? undefined) : undefined,
         })
-        setItems((current) =>
-          append ? [...current, ...pageResult.items] : pageResult.items,
-        )
+        if (listRequest.current !== current) return
+        setItems((previous) => append
+          ? [...new Map([...previous, ...pageResult.items].map((item) => [mrKey(item), item])).values()]
+          : pageResult.items)
         setNextPage(pageResult.nextPage)
       } catch (cause) {
-        setError(errorMessage(cause))
+        if (listRequest.current === current) setError(errorMessage(cause))
       } finally {
-        setBusy(false)
+        if (listRequest.current === current) setBusy(false)
       }
     },
-    [api, connected, projectId, repoId, scope],
+    [api, connected, projectId, repoId, repositoryScope, scope],
   )
 
   useEffect(() => {
-    if (connected) {
-      void load(1)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [connected, scope, projectId, load])
+    void load(1)
+    return () => { listRequest.current += 1 }
+  }, [load])
 
   // A filter must see the whole listing, not just the first page: load the
   // remaining pages up to the same ceiling the rest of the panel uses.
   useEffect(() => {
-    if (filter.tokens.length === 0 || !nextPage || busy || items.length >= 250) {
+    if (filter.tokens.length === 0 || !nextPage || busy || error || items.length >= 250) {
       return
     }
     void load(nextPage, true)
-  }, [busy, filter, items.length, load, nextPage])
+  }, [busy, error, filter, items.length, load, nextPage])
 
   const pickWorktreePath = async (): Promise<string | undefined> => {
     try {
@@ -348,16 +359,18 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
       return
     }
     if (mode === 'switch') {
-      if (!options.localExists) {
-        await branchCreate({
-          repoId,
-          name: branch,
-          start: options.reference,
-          checkout: true,
-        })
-      }
-      // The parent performs the switch, refreshes the graph and reports it.
-      onCheckout(branch)
+      const confirmed = await confirmBranchSwitch(repoId, {
+        title: t('workbench.operationPreview.title.checkout', { target: branch }),
+        confirmLabel: t('workbench.operationPreview.action.checkout'),
+        operation: options.localExists
+          ? { kind: 'checkout', name: branch }
+          : { kind: 'checkout', detachedAt: options.reference },
+      })
+      if (!confirmed) return
+      if (options.localExists) await branchCheckout({ repoId, name: branch })
+      else await branchCheckoutAt({ repoId, name: branch, start: options.reference })
+      setNotice({ key: 'workbench.notice.checkout', params: { branch } })
+      onRepositoryChanged?.()
       return
     }
     const path = options.path?.trim()
@@ -375,6 +388,7 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
       key: 'forge.review.worktreeDone',
       params: { branch, path },
     })
+    onRepositoryChanged?.()
   }
 
   /** Check out a request's branch, fetching it first when the repository lacks it. */
@@ -536,7 +550,8 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
     setError(null)
     try {
       const linked = await api.link(repoId)
-      setLink(linked)
+      setOwnLink(linked)
+      onAssociated?.(linked)
       setNotice({
         key: 'forge.review.associateNotice',
         params: { path: linked.pathWithNamespace },
@@ -695,7 +710,7 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
         <button
           type="button"
           className={p2.primary}
-          disabled={!connected || !projectId}
+          disabled={!connected || !projectId || !repoId}
           onClick={() => setCreateOpen(true)}
         >
           {t('forge.review.new', { short: api.short })}
@@ -814,7 +829,7 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
                         {api.short} {mr.iid}
                       </span>
                       <span>
-                        {mr.sourceBranch || '—'} → {mr.targetBranch || '—'}
+                        {mr.sourceBranch || '—'} <AppIcon icon={ArrowRight} size={12} /> {mr.targetBranch || '—'}
                       </span>
                       <span>@{mr.author.username}</span>
                       {mr.draft ? <span>{t('forge.review.draft')}</span> : null}
@@ -872,7 +887,7 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
                     <button
                       type="button"
                       className={p2.secondary}
-                      disabled={busy || !selected.sourceBranch}
+                      disabled={busy || !repoId || !selected.sourceBranch}
                       onClick={() => void checkoutRequest(selected, 'switch')}
                     >
                       {t('forge.review.checkout')}
@@ -880,7 +895,7 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
                     <button
                       type="button"
                       className={p2.ghost}
-                      disabled={busy || !selected.sourceBranch}
+                      disabled={busy || !repoId || !selected.sourceBranch}
                       onClick={() => void checkoutRequest(selected, 'worktree')}
                     >
                       {t('forge.review.checkoutWorktree')}
@@ -889,7 +904,7 @@ export function ReviewRequestsPanel({ api, repoId, generation, connected, onChec
                 </div>
                 <div className={p2.detailMeta}>
                   <span>
-                    {selected.sourceBranch || '—'} → {selected.targetBranch || '—'}
+                    {selected.sourceBranch || '—'} <AppIcon icon={ArrowRight} size={12} /> {selected.targetBranch || '—'}
                   </span>
                   <span>·</span>
                   <span>@{selected.author.username}</span>

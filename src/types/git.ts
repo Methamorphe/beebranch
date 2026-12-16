@@ -540,7 +540,7 @@ export type BranchComparison = {
   behind: number
 }
 
-export type PullStrategy = 'auto' | 'ffOnly' | 'rebase' | 'merge'
+export type PullStrategy = 'auto' | 'ffOrMerge' | 'ffOnly' | 'rebase' | 'merge'
 
 export type SyncKind = 'fetch' | 'pull' | 'push'
 
@@ -552,12 +552,22 @@ export type SyncOutcome = {
   headBefore?: string | null
   headAfter?: string | null
   behindUpstream?: number | null
+  localChangesRestored?: boolean
 }
 
 export type RemoteFetchOutcome = {
   remote: string
   outcome?: SyncOutcome
   error?: { code: string; message: string; params?: Record<string, string> }
+}
+
+export type HardResetPreview = {
+  branch: string
+  target: string
+  staged: string[]
+  unstaged: string[]
+  collisions: string[]
+  token: string
 }
 
 export type HistoryOutcome = {
@@ -1092,12 +1102,14 @@ export type OperationPreview = {
   conflictedFiles: string[]
   stashesLocalChanges: boolean
   upstreamMissing: boolean
+  pullFastForward?: boolean
+  pullHeads?: { local: string; localBranch?: string | null; remote: string } | null
   blockedReason?: string | null
 }
 
 export type PreviewOperation =
   | { kind: 'pull'; remote: string; branch: string }
-  | { kind: 'push'; remote: string; branch: string }
+  | { kind: 'push'; remote: string; branch: string; source?: string }
   | { kind: 'merge'; source: string; target: string }
   | { kind: 'rebase'; upstream: string }
   | { kind: 'cherryPick'; shas: string[] }

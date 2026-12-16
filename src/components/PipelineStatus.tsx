@@ -9,7 +9,7 @@ import {
   pipelineRefLabel,
   pipelineState,
 } from '../lib/pipeline'
-import type { GitlabPipeline, PipelineJob, PipelineOverview } from '../types/git'
+import type { GitlabPipeline, HeadState, PipelineJob, PipelineOverview } from '../types/git'
 import { ActionMenu } from './ActionMenu'
 import { ToolbarIcon } from './ToolbarIcon'
 import styles from './PipelineStatus.module.css'
@@ -21,6 +21,8 @@ type Props = {
   repoId: string | null
   /** Repository generation: any state change reloads the commit pipelines. */
   generation: number
+  head?: HeadState
+  headRef?: { oid?: string }
 }
 
 /** Commit pipelines or the whole project's recent pipelines. */
@@ -171,7 +173,7 @@ function PipelineEntries({ pipelines, empty, showRef, expanded, jobs, jobsBusy, 
  * project is linked and connected: the indicator is repo-scoped chrome, not a
  * session-wide status.
  */
-export function PipelineStatus({ repoId, generation }: Props) {
+export function PipelineStatus({ repoId, generation, head, headRef }: Props) {
   const { t } = useI18n()
   const [scope, setScope] = useState<Scope>('commit')
   const [overview, setOverview] = useState<PipelineOverview | null>(null)
@@ -185,13 +187,33 @@ export function PipelineStatus({ repoId, generation }: Props) {
   const request = useRef(0)
   const recentRequest = useRef(0)
 
-  const load = useCallback(async () => {
+  const jobsContext = useRef<PipelineOverview | null>(null)
+  const pendingJobs = useRef(new Set<number>())
+  const askedJobs = useRef(new Set<number>())
+
+  const load = useCallback(async (force = false) => {
     if (!repoId) return
     const id = ++request.current
     setRefreshing(true)
     try {
-      const next = await pipelineOverview(repoId)
+      const next = await pipelineOverview(repoId, generation, force)
       if (id !== request.current) return
+      const previous = jobsContext.current
+      const projectChanged = previous?.provider !== next?.provider ||
+        previous?.projectId !== next?.projectId || previous?.projectWebUrl !== next?.projectWebUrl
+      if (projectChanged || previous?.sha !== next?.sha) {
+        jobsContext.current = next
+        pendingJobs.current = new Set()
+        askedJobs.current.clear()
+        setJobs({})
+        setJobsBusy(false)
+        setExpanded(null)
+        if (projectChanged) {
+          recentRequest.current += 1
+          setRecent(null)
+          setRecentRefreshing(false)
+        }
+      }
       setOverview(next)
       setError(null)
     } catch (cause) {
@@ -202,7 +224,7 @@ export function PipelineStatus({ repoId, generation }: Props) {
     } finally {
       if (id === request.current) setRefreshing(false)
     }
-  }, [repoId])
+  }, [repoId, generation])
 
   const loadRecent = useCallback(async () => {
     if (!repoId) return
@@ -223,50 +245,49 @@ export function PipelineStatus({ repoId, generation }: Props) {
 
   const loadJobs = useCallback(
     async (pipelineId: number) => {
-      if (!repoId) return
+      const pending = pendingJobs.current
+      if (!repoId || pending.has(pipelineId)) return
+      pending.add(pipelineId)
       setJobsBusy(true)
       try {
         const items = await pipelineJobs(repoId, pipelineId)
-        setJobs((current) => ({ ...current, [pipelineId]: items }))
+        if (pending === pendingJobs.current) {
+          setJobs((current) => ({ ...current, [pipelineId]: items }))
+        }
       } catch {
         // The overview already surfaces connection failures.
       } finally {
-        setJobsBusy(false)
+        pending.delete(pipelineId)
+        if (pending === pendingJobs.current) setJobsBusy(pending.size > 0)
       }
     },
     [repoId],
   )
 
   useEffect(() => {
-    setOverview(null)
-    setError(null)
-    setExpanded(null)
-    setJobs({})
     void load()
-  }, [load, generation])
+    return () => { request.current += 1 }
+  }, [load])
 
+  const providerId = overview?.provider
+  const projectUrl = overview?.projectWebUrl
+  const projectId = overview?.projectId
   useEffect(() => {
-    if (scope === 'repository') void loadRecent()
-  }, [scope, loadRecent])
+    if (scope === 'repository' && providerId) void loadRecent()
+    return () => { recentRequest.current += 1 }
+  }, [scope, loadRecent, providerId, projectId, projectUrl])
 
   useEffect(() => {
     if (!repoId) return
     const timer = window.setInterval(() => {
       if (document.hidden) return
-      if (scope === 'repository') {
-        void loadRecent()
-      } else {
-        void load()
-      }
+      void load()
+      if (scope === 'repository') void loadRecent()
     }, REFRESH_MS)
     return () => window.clearInterval(timer)
   }, [repoId, load, loadRecent, scope])
 
   // Failed runs name the job without waiting for a click.
-  const askedJobs = useRef(new Set<number>())
-  useEffect(() => {
-    askedJobs.current.clear()
-  }, [repoId, generation])
   useEffect(() => {
     const list = scope === 'repository' ? recent ?? [] : overview?.pipelines ?? []
     for (const pipeline of list) {
@@ -277,6 +298,21 @@ export function PipelineStatus({ repoId, generation }: Props) {
   }, [scope, overview, recent, loadJobs])
 
   if (!overview) return null
+
+  const branch = head?.kind === 'branch' ? head.name : undefined
+  const shaChanged = head?.kind === 'detached'
+    ? head.sha !== overview.sha
+    : head?.kind === 'unborn'
+      ? Boolean(overview.sha)
+      : Boolean(headRef?.oid && headRef.oid !== overview.sha)
+  if (overview.branch !== branch || shaChanged) {
+    return (
+      <span className={styles.trigger} role="status">
+        <ToolbarIcon name="pipeline" />
+        <span className={styles.label}>{t('shell.pipeline.refreshing')}</span>
+      </span>
+    )
+  }
 
   const pipelines = overview.pipelines
   const state = aggregatePipelineState(pipelines.map((pipeline) => pipeline.status))
@@ -302,7 +338,7 @@ export function PipelineStatus({ repoId, generation }: Props) {
     if (scope === 'repository') {
       void loadRecent()
     } else {
-      void load()
+      void load(true)
     }
   }
 

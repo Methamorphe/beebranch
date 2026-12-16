@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use base64::{engine::general_purpose::STANDARD, Engine};
 use beebranch_core::{AppError, ErrorCategory, InProgressOperation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -183,10 +184,11 @@ impl Guard {
                 head: true,
                 ..Self::default()
             },
-            ReversibleAction::AbortOperation { .. } | ReversibleAction::ApplyStash { .. } => {
-                Self::FULL
-            }
-            ReversibleAction::UpdateRef { .. }
+            ReversibleAction::AbortOperation { .. }
+            | ReversibleAction::AbortSquash { .. }
+            | ReversibleAction::ApplyStash { .. } => Self::FULL,
+            ReversibleAction::DiscardPatch { .. }
+            | ReversibleAction::UpdateRef { .. }
             | ReversibleAction::CreateRef { .. }
             | ReversibleAction::DeleteRef { .. }
             | ReversibleAction::RenameRef { .. }
@@ -287,6 +289,12 @@ fn check(
         }
         if drop && crate::stash::find(runner, worktree, &sha)?.is_none() {
             return Err(stash_missing(&sha));
+        }
+    }
+    if let ReversibleAction::DiscardPatch { expected_modes, .. } = action {
+        let paths: Vec<String> = expected_modes.keys().cloned().collect();
+        if &worktree_modes(worktree, &paths)? != expected_modes {
+            return Err(precondition_error("Le mode d’un fichier a changé."));
         }
     }
     let touched: Vec<String> = expected.refs.keys().cloned().collect();
@@ -583,6 +591,14 @@ pub enum ReversibleAction {
     Sequence {
         actions: Vec<ReversibleAction>,
     },
+    AbortSquash {
+        head: String,
+    },
+    DiscardPatch {
+        encoded: String,
+        reverse: bool,
+        expected_modes: BTreeMap<String, u32>,
+    },
     RestoreHead {
         target: HeadTarget,
         /// Commit to move HEAD to while staying on `target`'s branch. `None`
@@ -736,6 +752,65 @@ pub fn apply(
                 apply(runner, discovery, part, on_step)?;
             }
             Ok(())
+        }
+        ReversibleAction::AbortSquash { head } => {
+            // Refresh stat-only changes before reset. Unmerged entries can
+            // make refresh fail and are deliberately left for reset --merge.
+            let step = "refresh-squash-index";
+            let command = "git add --refresh -- .";
+            on_step(&RestoreStep {
+                step: step.to_owned(),
+                command: command.to_owned(),
+                sha: None,
+            })
+            .map_err(|error| failure(step, command, None, error))?;
+            runner
+                .run(
+                    &CommandSpec::new(GitSubcommand::Add, worktree)
+                        .arg("--refresh")
+                        .path("."),
+                )
+                .map_err(|error| failure(step, command, None, error.into()))?;
+            exec(
+                runner,
+                CommandSpec::new(GitSubcommand::Reset, worktree)
+                    .arg("--merge")
+                    .arg(head),
+                "abort-squash",
+                "git reset --merge".to_owned(),
+                Some(head.clone()),
+                on_step,
+            )
+        }
+        ReversibleAction::DiscardPatch {
+            encoded,
+            reverse,
+            expected_modes,
+        } => {
+            let step = "discard-patch";
+            let command = if *reverse {
+                "git apply --reverse"
+            } else {
+                "git apply"
+            };
+            let mut run = || -> Result<(), AppError> {
+                let paths: Vec<String> = expected_modes.keys().cloned().collect();
+                if &worktree_modes(worktree, &paths)? != expected_modes {
+                    return Err(precondition_error(
+                        "Le mode d’un fichier a changé.".to_owned(),
+                    ));
+                }
+                let bytes = STANDARD.decode(encoded).map_err(|error| {
+                    AppError::internal(format!("patch de récupération: {error}"))
+                })?;
+                on_step(&RestoreStep {
+                    step: step.to_owned(),
+                    command: command.to_owned(),
+                    sha: None,
+                })?;
+                crate::index::apply_worktree_patch(runner, worktree, &bytes, *reverse)
+            };
+            run().map_err(|error| failure(step, command, None, error))
         }
         ReversibleAction::RestoreHead {
             target,
@@ -1852,7 +1927,7 @@ fn unreadable(path: &Path, error: std::io::Error) -> AppError {
     .with_detail(format!("{}: {error}", path.display()))
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
@@ -1885,45 +1960,9 @@ fn keep_targets(
             };
             resolved.into_iter().collect()
         }
+        ReversibleAction::ApplyStash { expected_sha, .. } => vec![expected_sha.clone()],
         _ => Vec::new(),
     }
-}
-
-/// Every path tracked by `sha`'s tree.
-fn tree_paths(runner: &GitRunner, worktree: &Path, sha: &str) -> Result<Vec<String>, AppError> {
-    let outcome = runner.run(
-        &CommandSpec::new(GitSubcommand::LsTree, worktree)
-            .arg("-r")
-            .arg("-z")
-            .arg("--name-only")
-            .arg(sha),
-    )?;
-    let outcome = outcome.ensure_success()?;
-    Ok(outcome
-        .stdout
-        .text_lossy()
-        .split('\0')
-        .filter(|path| !path.is_empty())
-        .map(str::to_owned)
-        .collect())
-}
-
-/// Paths Git reports as untracked, one entry per file.
-fn untracked_paths(runner: &GitRunner, worktree: &Path) -> Result<Vec<String>, AppError> {
-    let outcome = runner.run(&CommandSpec::new(GitSubcommand::Status, worktree).args([
-        "--porcelain=v2",
-        "-z",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-        "--no-renames",
-    ]))?;
-    let outcome = outcome.ensure_success()?;
-    let text = outcome.stdout.text_lossy();
-    Ok(text
-        .split('\0')
-        .filter_map(|entry| entry.strip_prefix("? "))
-        .map(str::to_owned)
-        .collect())
 }
 
 /// Untracked files `reset --keep` would refuse to overwrite; Git then leaves
@@ -1938,16 +1977,11 @@ fn untracked_blockers(
         return Ok(Vec::new());
     }
     let worktree = discovery.worktree()?;
-    let untracked = untracked_paths(runner, worktree)?;
-    let mut blocked: Vec<String> = Vec::new();
+    let mut blocked = std::collections::BTreeSet::new();
     for sha in targets {
-        for path in tree_paths(runner, worktree, &sha)? {
-            if untracked.contains(&path) && !blocked.contains(&path) {
-                blocked.push(path);
-            }
-        }
+        blocked.extend(crate::hard_reset::collisions(runner, worktree, &sha)?);
     }
-    Ok(blocked)
+    Ok(blocked.into_iter().collect())
 }
 
 /// Tracked paths with staged or unstaged modifications (untracked files are
@@ -1973,6 +2007,41 @@ fn tracked_changes(runner: &GitRunner, worktree: &Path) -> Result<Vec<String>, A
         })
         .map(str::to_owned)
         .collect())
+}
+
+/// Native path modes complement the content guard of a discard inverse.
+pub fn worktree_modes(
+    worktree: &Path,
+    paths: &[String],
+) -> Result<BTreeMap<String, u32>, AppError> {
+    paths
+        .iter()
+        .map(|path| {
+            crate::diff::validate_relative_path(path)?;
+            let mode = match std::fs::symlink_metadata(worktree.join(path)) {
+                Ok(metadata) => {
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::MetadataExt;
+                        metadata.mode()
+                    }
+                    #[cfg(not(unix))]
+                    {
+                        if metadata.file_type().is_symlink() {
+                            3
+                        } else if metadata.permissions().readonly() {
+                            2
+                        } else {
+                            1
+                        }
+                    }
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
+                Err(error) => return Err(AppError::internal(format!("mode de {path}: {error}"))),
+            };
+            Ok((path.clone(), mode))
+        })
+        .collect()
 }
 
 fn hash_file(path: PathBuf) -> Result<String, AppError> {

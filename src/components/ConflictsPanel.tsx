@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import {
   formatNumber,
   useI18n,
@@ -15,12 +16,15 @@ import {
 import { errorMessage } from '../ipc/client'
 import type { ConflictRegion, ConflictView, InProgressOperation, RepoState } from '../types/git'
 import { ConfirmBar } from './ConfirmBar'
+import { LineEditor } from './LineEditor'
 import {
   assembleRegions,
   choiceKind,
   countMarkers,
+  firstMarkerLine,
   pairConflictLines,
   presetChoice,
+  regionSpans,
   sideNames,
   sortieWindow,
   type Choices,
@@ -36,6 +40,7 @@ type Props = {
   state: RepoState
   onMutated: () => void
   onDirtyChange?: (dirty: boolean) => void
+  inspector: HTMLDivElement | null
 }
 
 type Translate = (key: MessageKey, params?: TranslationParams) => string
@@ -66,19 +71,32 @@ function operationLabel(
   return operation.kind
 }
 
-/** The conflict a draft was written against: same path and same three sides. */
-function conflictSignature(view: ConflictView | null): string {
-  if (!view) return ''
-  return [view.path, view.ours?.content, view.theirs?.content, view.base?.content]
-    .map((value) => value ?? '')
-    .join('\u0000')
+/** A draft is valid only for the same index stages and working file. */
+function sameConflict(next: ConflictView, previous: ConflictView | null): boolean {
+  return previous !== null && next.path === previous.path
+    && next.binary === previous.binary && next.tooLarge === previous.tooLarge
+    && next.eol === previous.eol
+    && next.ours?.content === previous.ours?.content
+    && next.theirs?.content === previous.theirs?.content
+    && next.base?.content === previous.base?.content
+    && next.working?.content === previous.working?.content
+}
+
+type Draft = {
+  view: ConflictView
+  content: string
+  choices: Choices
+  manual: boolean
+  editing: boolean
+  active: number
+  allowMarkers: boolean
 }
 
 export function ConflictsPanel(props: Props) {
   return <ConflictWorkspace key={props.repoId} {...props} />
 }
 
-function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange }: Props) {
+function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange, inspector }: Props) {
   const { t } = useI18n()
   const files = state.conflicts.files
   const [selected, setSelected] = useState<string | null>(files[0] ?? null)
@@ -90,7 +108,6 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const [regionChoices, setRegionChoices] = useState<Choices>({})
   /** The result was typed by hand: a per-conflict choice would rewrite it. */
   const [manualEdit, setManualEdit] = useState(false)
-  const [lineMode, setLineMode] = useState<Record<number, boolean>>({})
   const [active, setActive] = useState(0)
   const [editing, setEditing] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -99,7 +116,13 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const pending = useRef(false)
   const mounted = useRef(true)
   const editorPath = useRef<string | null>(null)
-  const regionsRef = useRef<HTMLDivElement | null>(null)
+  const drafts = useRef(new Map<string, Draft>())
+  const [draftPaths, setDraftPaths] = useState<ReadonlySet<string>>(new Set())
+  const [resolved, setResolved] = useState<ReadonlyMap<string, string>>(new Map())
+  const [reviewPath, setReviewPath] = useState<string | null>(null)
+  const [editorRevision, setEditorRevision] = useState(0)
+  const [showBase, setShowBase] = useState(false)
+  const [undoChoice, setUndoChoice] = useState<Pick<Draft, 'content' | 'choices' | 'manual' | 'editing' | 'allowMarkers'> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [abortOpen, setAbortOpen] = useState(false)
@@ -110,24 +133,15 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const skippable = controllable && state.operation?.kind !== 'merge'
   const editable = Boolean(selected && files.includes(selected) && view?.path === selected
     && !busy && !loading && !stale && !view?.binary && !view?.tooLarge)
-  const signature = conflictSignature(view)
+  const hasDrafts = dirty || stale || files.some((path) => draftPaths.has(path))
 
   useEffect(() => {
     viewRef.current = view
   }, [view])
 
-  // Choices describe one conflict: a refresh of the same conflict keeps them.
   useEffect(() => {
-    setRegionChoices({})
-    setLineMode({})
-    setManualEdit(false)
-    setActive(0)
-    setEditing(false)
-  }, [signature])
-
-  useEffect(() => {
-    onDirtyChange?.(dirty || stale)
-  }, [dirty, stale, onDirtyChange])
+    onDirtyChange?.(hasDrafts)
+  }, [hasDrafts, onDirtyChange])
 
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
@@ -149,84 +163,81 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
     }
   }, [files, selected])
 
-  const load = useCallback(
-    async (path: string) => {
-      const token = ++request.current
-      setLoading(true)
-      setError(null)
-      setNotice(null)
-      try {
-        const next = await conflictGet(repoId, path)
+  useEffect(() => {
+    const path = selected && files.includes(selected) ? selected : null
+    if (!path) {
+      editorPath.current = null
+      dirtyRef.current = false
+      setDirty(false)
+      setStale(false)
+      setLoading(false)
+      return
+    }
+
+    const switching = editorPath.current !== path
+    const draft = switching ? drafts.current.get(path) : undefined
+    if (switching) {
+      setEditorRevision((revision) => revision + 1)
+      editorPath.current = path
+      dirtyRef.current = Boolean(draft)
+      setDirty(Boolean(draft))
+      setStale(false)
+      setContent(draft?.content ?? '')
+      setView(draft?.view ?? null)
+      setRegionChoices(draft?.choices ?? {})
+      setManualEdit(draft?.manual ?? false)
+      setActive(draft?.active ?? 0)
+      setEditing(draft?.editing ?? false)
+      setAllowMarkers(draft?.allowMarkers ?? false)
+      setUndoChoice(null)
+    }
+    const token = ++request.current
+    setLoading(true)
+    setError(null)
+    void conflictGet(repoId, path)
+      .then((next) => {
         if (token !== request.current || !mounted.current) return
         if (!dirtyRef.current) {
           setView(next)
           setContent(next.working?.content ?? '')
+          return
         }
-      } catch (cause) {
-        if (token !== request.current || !mounted.current) return
-        setError(errorMessage(cause))
-        setView(null)
-      } finally {
-        if (token === request.current && mounted.current) setLoading(false)
-      }
-    },
-    [repoId],
-  )
-
-  useEffect(() => {
-    const path = selected && files.includes(selected) ? selected : null
-    if (editorPath.current !== path) {
-      editorPath.current = path
-      dirtyRef.current = false
-      setDirty(false)
-      setStale(false)
-      setAllowMarkers(false)
-      setContent('')
-      setView(null)
-    }
-    if (!path) {
-      setLoading(false)
-      return
-    }
-    if (!dirtyRef.current) {
-      void load(path)
-      return
-    }
-    // A draft survives a refresh, but only while it still describes the same
-    // conflict: saving it over a newer one would stage the wrong resolution.
-    const token = ++request.current
-    setLoading(true)
-    void conflictGet(repoId, path)
-      .then((next) => {
-        if (token !== request.current || !mounted.current) return
-        if (conflictSignature(next) === conflictSignature(viewRef.current)) {
-          setView(next)
-        } else {
-          setStale(true)
-        }
+        // Never save decisions against a changed index stage or working file.
+        const matches = sameConflict(next, draft?.view ?? viewRef.current)
+        setStale(!matches)
+        if (matches) setView(next)
       })
       .catch((cause) => {
         if (token !== request.current || !mounted.current) return
         setError(errorMessage(cause))
-        setStale(true)
+        if (dirtyRef.current) setStale(true)
+        else setView(null)
       })
       .finally(() => {
         if (token === request.current && mounted.current) setLoading(false)
       })
-    return () => {
-      request.current += 1
-    }
-  }, [selected, files, generation, load, repoId])
+    return () => { request.current += 1 }
+  }, [selected, files, generation, repoId])
 
   const index = selected ? files.indexOf(selected) : -1
-  const move = (delta: number) => {
-    if (busy) return
-    if (dirty && !window.confirm(t('ops.conflicts.discardConfirm'))) return
-    if (files.length === 0) {
-      return
+  const selectFile = (path: string) => {
+    if (pending.current) return
+    setReviewPath(null)
+    if (path === selected) return
+    request.current += 1
+    if (view?.path === selected && dirty) {
+      drafts.current.set(view.path, {
+        view, content, choices: regionChoices, manual: manualEdit, editing, active, allowMarkers,
+      })
+      setDraftPaths(new Set(drafts.current.keys()))
     }
-    const next = (index + delta + files.length) % files.length
-    setSelected(files[next] ?? null)
+    setSelected(path)
+    setNotice(null)
+  }
+
+  const move = (delta: number) => {
+    const next = files[(index + delta + files.length) % files.length]
+    if (next) selectFile(next)
   }
 
   const markDirty = () => {
@@ -249,19 +260,26 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const choose = (region: ConflictRegion, next: RegionChoice) => {
     if (!editable) return
     if (manualEdit && !window.confirm(t('ops.conflicts.manualOverwrite'))) return
+    setUndoChoice({ content, choices: regionChoices, manual: manualEdit, editing, allowMarkers })
     const choices = { ...regionChoices, [region.index]: next }
     setRegionChoices(choices)
     setContent(assembleRegions(working, regions, choices))
     setManualEdit(false)
     setEditing(false)
+    setAllowMarkers(false)
     setActive(region.index)
     markDirty()
   }
 
-  /** Whole-file versions, offered only when there are no marker blocks to pick from. */
   const takeWholeFile = (side: 'ours' | 'theirs') => {
-    if (!view || !editable) return
-    setContent((side === 'ours' ? view.ours?.content : view.theirs?.content) ?? '')
+    if (!view || !editable || (dirty && !window.confirm(t('ops.conflicts.discardConfirm')))) return
+    const version = side === 'ours' ? view.ours : view.theirs
+    if (!version) return
+    setUndoChoice({ content, choices: regionChoices, manual: manualEdit, editing, allowMarkers })
+    setContent(version.content ?? '')
+    setManualEdit(true)
+    setEditing(true)
+    setAllowMarkers(false)
     markDirty()
   }
 
@@ -269,20 +287,22 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
     if (!editable) return
     if (dirty && !window.confirm(t('ops.conflicts.discardConfirm'))) return
     setRegionChoices({})
-    setLineMode({})
+    setUndoChoice(null)
     setManualEdit(false)
     setAllowMarkers(false)
     setContent(working)
+    setEditing(false)
+    if (selected && drafts.current.delete(selected)) {
+      setDraftPaths(new Set(drafts.current.keys()))
+    }
     dirtyRef.current = false
     setDirty(false)
   }
 
-  const scrollToNextPending = () => {
-    const target = regions.find((region) => !regionChoices[region.index])
-    if (!target) return
-    regionsRef.current
-      ?.querySelector(`[data-region="${target.index}"]`)
-      ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  const moveToNextPending = () => {
+    const target = regions.find((region) => region.index > active && !regionChoices[region.index])
+      ?? regions.find((region) => !regionChoices[region.index])
+    if (target) setActive(target.index)
   }
 
   const reload = async () => {
@@ -297,6 +317,14 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
       if (!mounted.current) return
       setView(next)
       setContent(next.working?.content ?? '')
+      setEditorRevision((revision) => revision + 1)
+      if (drafts.current.delete(selected)) setDraftPaths(new Set(drafts.current.keys()))
+      setRegionChoices({})
+      setUndoChoice(null)
+      setManualEdit(false)
+      setActive(0)
+      setEditing(false)
+      setAllowMarkers(false)
       dirtyRef.current = false
       setDirty(false)
       setStale(false)
@@ -322,7 +350,7 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
     setBusy(true)
     setError(null)
     try {
-      await conflictSave({
+      const { data: saved } = await conflictSave({
         repoId,
         path,
         content,
@@ -330,6 +358,9 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
         markResolved: true,
       })
       if (!mounted.current) return
+      if (drafts.current.delete(path)) setDraftPaths(new Set(drafts.current.keys()))
+      setResolved((current) => new Map(current).set(path, saved.working?.content ?? content))
+      editorPath.current = null
       setView(null)
       dirtyRef.current = false
       setDirty(false)
@@ -346,7 +377,7 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
 
   const operation = async (action: 'continue' | 'skip') => {
     if (pending.current || !controllable || (action === 'skip' ? !skippable : files.length > 0)) return
-    if (dirty && !window.confirm(t('ops.conflicts.discardConfirm'))) return
+    if (hasDrafts && !window.confirm(t('ops.conflicts.discardConfirm'))) return
     pending.current = true
     request.current += 1
     setLoading(false)
@@ -355,8 +386,14 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
     try {
       await (action === 'continue' ? operationContinue(repoId) : operationSkip(repoId))
       if (!mounted.current) return
+      drafts.current.clear()
+      setDraftPaths(new Set())
+      editorPath.current = null
+      setResolved(new Map())
+      setReviewPath(null)
       dirtyRef.current = false
       setDirty(false)
+      setStale(false)
       setNotice(
         action === 'continue'
           ? t('ops.conflicts.notice.continued')
@@ -376,12 +413,18 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const sortieLines = activeRegion
     ? sortieWindow(working, regions, regionChoices, activeRegion.index)
     : []
-  const showRegion = (index: number) => {
-    setActive(index)
-    regionsRef.current
-      ?.querySelector(`[data-region="${index}"]`)
-      ?.scrollIntoView({ block: 'nearest' })
-  }
+  // The editor opens on the conflict being worked on, not on line 1. Once the
+  // text was typed by hand the block offsets no longer apply: use the first
+  // marker still present instead.
+  const editorFocus = (() => {
+    const base = `${selected}|${editorRevision}|${activeRegion?.index ?? -1}|${editing ? 1 : 0}`
+    if (activeRegion && !manualEdit) {
+      const span = regionSpans(regions, regionChoices)[activeRegion.index]
+      if (span) return { start: span.start, end: Math.max(span.start, span.end), key: base }
+    }
+    const marker = firstMarkerLine(content)
+    return marker ? { start: marker, end: marker, key: base } : null
+  })()
   const keepLabel = (kind: ChoiceKind | null, side: 'ours' | 'theirs') => {
     if (kind === 'both') return t('ops.conflicts.choice.included')
     if (kind === side) return t('ops.conflicts.choice.keptSide')
@@ -411,42 +454,183 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
         ? t('ops.conflicts.markersRemaining', { count: formatNumber(markersLeft) })
         : null
 
-  const renderLines = (
-    region: ConflictRegion,
-    side: 'ours' | 'theirs',
-    choice: RegionChoice | undefined,
-  ) => {
-    const lines = region[side]
-    if (!lines.length) {
-      return <span className={`${p2.muted} ${p2.small}`}>{t('ops.conflicts.region.empty')}</span>
-    }
-    if (!lineMode[region.index]) {
-      return <pre className={p2.conflictCode}>{lines.join('\n')}</pre>
-    }
-    const empty: RegionChoice = {
+  const toggleLine = (region: ConflictRegion, side: 'ours' | 'theirs', index: number, checked: boolean) => {
+    const current = regionChoices[region.index]
+    const choice = current && !current.base ? current : {
       ours: region.ours.map(() => false),
       theirs: region.theirs.map(() => false),
       base: false,
     }
-    return lines.map((line, position) => (
-      <label key={`${side}-${position}`} className={p2.regionLine}>
-        <input
-          type="checkbox"
-          disabled={!editable || Boolean(choice?.base)}
-          checked={Boolean(choice?.[side][position])}
-          onChange={(event) => {
-            const from = choice ?? empty
-            const flags = from[side].map((value, at) => at === position ? event.target.checked : value)
-            choose(region, { ...from, [side]: flags, base: false })
-          }}
-        />
-        <code>{line || ' '}</code>
-      </label>
-    ))
+    const flags = choice[side].map((value, position) => position === index ? checked : value)
+    choose(region, { ...choice, [side]: flags })
+  }
+
+  const renderRegion = (region: ConflictRegion) => {
+    const choice = regionChoices[region.index]
+    const kind = choice ? choiceKind(choice) : null
+    const rows = pairConflictLines(region.ours, region.theirs)
+    const base = region.base.length ? region.base.join('\n') : view?.base?.content
+    const sideCell = (side: 'ours' | 'theirs', rowIndex: number) => {
+      const cell = rows[rowIndex]?.[side]
+      if (!cell || cell.kind === 'pad') {
+        return <div key={`${side}-${rowIndex}`} className={`${p2.diffLine} ${p2.diffPad}`} />
+      }
+      const firstLine = side === 'ours' ? region.start + 1 : region.end - region.theirs.length
+      const line = firstLine + rowIndex
+      return (
+        <label key={`${side}-${rowIndex}`}
+          className={`${p2.diffLine} ${cell.kind === 'same' ? p2.diffSame : side === 'ours' ? p2.diffOurs : p2.diffTheirs}`}>
+          <input type="checkbox" disabled={!editable}
+            aria-label={t('ops.conflicts.pickLine', { name: side === 'ours' ? oursName : theirsName, line: formatNumber(line) })}
+            checked={Boolean(!choice?.base && choice?.[side][rowIndex])}
+            onChange={(event) => toggleLine(region, side, rowIndex, event.target.checked)} />
+          <span className={p2.diffNum} aria-hidden="true">{formatNumber(line)}</span>
+          <DiffText tokens={cell.tokens} />
+        </label>
+      )
+    }
+    return (
+      <section
+        data-region={region.index}
+        className={p2.hunk}
+      >
+        <div className={p2.regionHeader}>
+          {regions.length > 1 ? (
+            <>
+              <button type="button" className={p2.ghost} disabled={region.index <= 0}
+                aria-label={t('ops.conflicts.output.previous')} onClick={() => setActive(region.index - 1)}>↑</button>
+              <button type="button" className={p2.ghost} disabled={region.index >= regions.length - 1}
+                aria-label={t('ops.conflicts.output.next')} onClick={() => setActive(region.index + 1)}>↓</button>
+            </>
+          ) : null}
+          <span className={p2.muted}>
+            {t(regions.length > 1 ? 'ops.conflicts.region.title' : 'ops.conflicts.output.lines', {
+              index: formatNumber(region.index + 1),
+              total: formatNumber(regions.length),
+              start: formatNumber(region.start),
+              end: formatNumber(region.end),
+            })}
+          </span>
+          <span className={`${p2.chip} ${kind ? p2.chipGood : p2.chipWarn}`}>
+            {t(kind === 'custom'
+              ? 'ops.conflicts.region.custom'
+              : kind ? 'ops.conflicts.region.decided' : 'ops.conflicts.region.pending')}
+          </span>
+          <span className={p2.spacer} />
+          <div className={`${p2.regionActions} ${p2.conflictChoices}`}>
+            <button
+              type="button"
+              className={kind === 'both' ? p2.choiceOn : p2.secondary}
+              aria-pressed={kind === 'both'}
+              disabled={!editable}
+              title={t('ops.conflicts.choice.both', {
+                first: choice?.theirsFirst ? theirsName : oursName,
+                second: choice?.theirsFirst ? oursName : theirsName,
+              })}
+              onClick={() => choose(region, { ...presetChoice(region, 'both'), theirsFirst: choice?.theirsFirst })}
+            >
+              {t('ops.conflicts.choice.bothShort')}
+            </button>
+            {choice?.ours.some(Boolean) && choice.theirs.some(Boolean) ? (
+              <button type="button" className={p2.secondary} disabled={!editable}
+                onClick={() => choose(region, { ...choice, theirsFirst: !choice.theirsFirst })}>
+                {t('ops.conflicts.reverseOrder')}
+              </button>
+            ) : null}
+            {region.base.length ? (
+              <button
+                type="button"
+                className={kind === 'base' ? p2.choiceOn : p2.secondary}
+                aria-pressed={kind === 'base'}
+                disabled={!editable}
+                title={t('ops.conflicts.choice.base')}
+                onClick={() => choose(region, presetChoice(region, 'base'))}
+              >
+                {t('ops.conflicts.choice.origin')}
+              </button>
+            ) : null}
+            {base !== undefined ? (
+              <button type="button" className={showBase ? p2.choiceOn : p2.secondary}
+                aria-pressed={showBase} onClick={() => setShowBase((shown) => !shown)}>
+                {t('ops.conflicts.showBase')}
+              </button>
+            ) : null}
+          </div>
+        </div>
+        <div className={p2.diff}>
+          <button
+            type="button"
+            className={`${p2.diffHead} ${kind === 'ours' || kind === 'both' ? p2.diffHeadOn : ''}`}
+            aria-label={t('ops.conflicts.choice.keep', { name: oursName })}
+            disabled={!editable}
+            onClick={() => choose(region, presetChoice(region, 'ours'))}
+          >
+            <span className={p2.conflictSideName}>
+              <small>{t(names.source === 'rebase' ? 'ops.conflicts.role.base' : 'ops.conflicts.role.current')}</small>
+              <span className={p2.good}>{oursName}</span>
+            </span>
+            <span className={p2.diffVerb}>{keepLabel(kind, 'ours')}</span>
+          </button>
+          <button
+            type="button"
+            className={`${p2.diffHead} ${kind === 'theirs' || kind === 'both' ? p2.diffHeadOn : ''}`}
+            aria-label={t('ops.conflicts.choice.keep', { name: theirsName })}
+            disabled={!editable}
+            onClick={() => choose(region, presetChoice(region, 'theirs'))}
+          >
+            <span className={p2.conflictSideName}>
+              <small>{t(names.source === 'rebase' ? 'ops.conflicts.role.replayed' : 'ops.conflicts.role.incoming')}</small>
+              <span className={p2.diffNameTheirs}>{theirsName}</span>
+            </span>
+            <span className={p2.diffVerb}>{keepLabel(kind, 'theirs')}</span>
+          </button>
+          {rows.flatMap((_, rowIndex) => [sideCell('ours', rowIndex), sideCell('theirs', rowIndex)])}
+        </div>
+        {showBase && base !== undefined ? (
+          <section className={p2.conflictBase} aria-label={t('ops.conflicts.side.base')}>
+            <span>{t('ops.conflicts.side.base')}</span>
+            <pre>{base}</pre>
+          </section>
+        ) : null}
+      </section>
+    )
+  }
+
+  const resolvedFiles = [...resolved.keys()].filter((path) => !files.includes(path))
+  const reviewedContent = reviewPath && resolvedFiles.includes(reviewPath) ? resolved.get(reviewPath) : undefined
+  const operationControls = controllable ? (
+    <div className={p2.footerBar} data-conflict-operation>
+      <span className={p2.muted}>{operationLabel(state.operation, t)}</span>
+      <span className={p2.spacer} />
+      {skippable ? (
+        <button type="button" className={p2.secondary} disabled={busy} onClick={() => void operation('skip')}>
+          {t('ops.conflicts.skip')}
+        </button>
+      ) : null}
+      <button type="button" className={files.length ? p2.secondary : p2.primary}
+        disabled={busy || files.length > 0} onClick={() => void operation('continue')}>
+        {t('ops.conflicts.continue')}
+      </button>
+      <button type="button" className={p2.danger} disabled={busy} onClick={() => setAbortOpen(true)}>
+        {t('ops.conflicts.abort')}
+      </button>
+    </div>
+  ) : null
+  const fileLabel = (path: string) => {
+    const split = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1
+    return <span className={p2.conflictPath}><span className={p2.muted}>{path.slice(0, split)}</span><strong>{path.slice(split)}</strong></span>
   }
 
   return (
-    <div className={`${p2.screen} ${p2.conflictsScreen}`}>
+    <div className={`${p2.screen} ${p2.conflictsScreen}`}
+      onKeyDown={(event) => {
+        if (!event.altKey || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement
+          || !activeRegion || reviewedContent !== undefined) return
+        const delta = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+        if (!delta) return
+        event.preventDefault()
+        setActive(Math.min(regions.length - 1, Math.max(0, activeRegion.index + delta)))
+      }}>
       {error ? <p className={p2.alert} role="alert">{error}</p> : null}
       {notice ? <div className={p2.listHeader} role="status">{notice}</div> : null}
       {stale ? (
@@ -457,70 +641,67 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
           </button>
         </div>
       ) : null}
-      {files.length === 0 ? (
+      {reviewedContent !== undefined ? (
+        <div className={p2.conflictMain}>
+          <div className={p2.toolbarRow}>
+            <code className={p2.conflictCurrentPath}>{reviewPath}</code>
+            <span className={p2.spacer} />
+            <button type="button" className={p2.ghost} onClick={() => setReviewPath(null)}>
+              {t('ops.conflicts.closeResolved')}
+            </button>
+          </div>
+          <div className={p2.resolve}>
+            <LineEditor key={reviewPath} value={reviewedContent} readOnly ariaLabel={t('ops.conflicts.result')} />
+          </div>
+        </div>
+      ) : files.length === 0 ? (
         <div className={p2.empty}>
           <h2>{t('ops.conflicts.emptyTitle')}</h2>
           <p>{t(controllable ? 'ops.conflicts.readyBody' : 'ops.conflicts.emptyBody')}</p>
         </div>
       ) : (
-      <div className={files.length > 1 ? p2.threeColumns : p2.oneColumn}>
-        {files.length > 1 ? (
-          <div className={p2.fileList}>
-            <div className={`${p2.between} ${p2.small} ${p2.muted}`} style={{ padding: '4px 6px' }}>
-              <span>{t('ops.conflicts.filesHeader')}</span>
-              <span>{formatNumber(files.length)}</span>
-            </div>
-            {files.map((path) => (
-              <button
-                key={path}
-                type="button"
-                className={`${selected === path ? p2.listItemOn : p2.listItem} ${p2.conflictFile}`}
-                disabled={busy}
-                title={path}
-                onClick={() => {
-                  if (path === selected) return
-                  if ((dirty || stale) && !window.confirm(t('ops.conflicts.discardConfirm'))) {
-                    return
-                  }
-                  dirtyRef.current = false
-                  setDirty(false)
-                  setSelected(path)
-                }}
-              >
-                <span className={p2.listSub} style={{ color: 'var(--text)' }}>{path}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
         <div className={p2.conflictMain}>
-          {files.length > 1 ? (
-            <div className={p2.toolbarRow}>
-              {regions.length ? (
-                <span className={`${p2.chip} ${decided === regions.length ? p2.chipGood : p2.chipWarn}`}>
-                  {t('ops.conflicts.progress', {
-                    done: formatNumber(decided),
-                    total: formatNumber(regions.length),
-                  })}
-                </span>
-              ) : null}
-              {pendingRegions > 0 && regions.length > 1 ? (
-                <button type="button" className={p2.ghost} onClick={scrollToNextPending}>
-                  {t('ops.conflicts.nextPending')}
-                </button>
-              ) : null}
-              <span className={p2.spacer} />
-              <button type="button" className={p2.ghost} onClick={() => move(-1)}>
-                {t('ops.conflicts.previousFile')}
-              </button>
-              <span className={p2.muted}>
-                {formatNumber(index + 1)} / {formatNumber(files.length)}
+          <div className={p2.toolbarRow}>
+            <code className={p2.conflictCurrentPath} title={selected ?? undefined}>{selected}</code>
+            <span className={p2.spacer} />
+            {regions.length && view ? (
+              <select aria-label={t('ops.conflicts.wholeFile')} value="" disabled={!editable}
+                onChange={(event) => {
+                  const value = event.target.value
+                  if (value === 'ours' || value === 'theirs') takeWholeFile(value)
+                }}>
+                <option value="">{t('ops.conflicts.wholeFile')}</option>
+                <option value="ours" disabled={!view.ours}>{t('ops.conflicts.useFile', { name: oursName })}</option>
+                <option value="theirs" disabled={!view.theirs}>{t('ops.conflicts.useFile', { name: theirsName })}</option>
+              </select>
+            ) : null}
+            {regions.length > 1 && !manualEdit ? (
+              <span className={`${p2.chip} ${decided === regions.length ? p2.chipGood : p2.chipWarn}`}>
+                {t('ops.conflicts.progress', {
+                  done: formatNumber(decided),
+                  total: formatNumber(regions.length),
+                })}
               </span>
-              <button type="button" className={p2.ghost} onClick={() => move(1)}>
-                {t('ops.conflicts.nextFile')}
+            ) : null}
+            {pendingRegions > 0 && regions.length > 1 ? (
+              <button type="button" className={p2.ghost} onClick={moveToNextPending}>
+                {t('ops.conflicts.nextPending')}
               </button>
-            </div>
-          ) : null}
+            ) : null}
+            {files.length > 1 ? (
+              <>
+                <button type="button" className={p2.ghost} disabled={busy} onClick={() => move(-1)}>
+                  {t('ops.conflicts.previousFile')}
+                </button>
+                <span className={p2.muted}>
+                  {formatNumber(index + 1)} / {formatNumber(files.length)}
+                </span>
+                <button type="button" className={p2.ghost} disabled={busy} onClick={() => move(1)}>
+                  {t('ops.conflicts.nextFile')}
+                </button>
+              </>
+            ) : null}
+          </div>
 
           {view?.binary ? (
             <div className={p2.empty}>
@@ -534,135 +715,9 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
             </div>
           ) : (
             <div className={p2.conflictGrid}>
-              {regions.length ? (
-                <div ref={regionsRef} className={p2.regions} aria-label={t('ops.conflicts.regionsAria')}>
-                  {regions.map((region) => {
-                    const choice = regionChoices[region.index]
-                    const kind = choice ? choiceKind(choice) : null
-                    const linesOn = Boolean(lineMode[region.index])
-                    const rows = pairConflictLines(region.ours, region.theirs)
-                    const sideCell = (side: 'ours' | 'theirs', rowIndex: number) => {
-                      const cell = rows[rowIndex]?.[side]
-                      if (!cell || cell.kind === 'pad') {
-                        return <div key={`${side}-${rowIndex}`} className={`${p2.diffLine} ${p2.diffPad}`} />
-                      }
-                      return (
-                        <button
-                          key={`${side}-${rowIndex}`}
-                          type="button"
-                          className={`${p2.diffLine} ${cell.kind === 'same' ? p2.diffSame : side === 'ours' ? p2.diffOurs : p2.diffTheirs}`}
-                          disabled={!editable}
-                          onClick={() => choose(region, presetChoice(region, side))}
-                        >
-                          <span className={p2.diffNum}>{formatNumber(region.start + 1 + rowIndex)}</span>
-                          <DiffText tokens={cell.tokens} />
-                        </button>
-                      )
-                    }
-                    return (
-                      <section
-                        key={region.index}
-                        data-region={region.index}
-                        className={p2.hunk}
-                        onClick={() => setActive(region.index)}
-                      >
-                        <div className={p2.regionHeader}>
-                          {selected ? (
-                            <strong className={p2.mono} title={selected}>
-                              {selected.split(/[/\\]/).pop()}
-                            </strong>
-                          ) : null}
-                          <span className={p2.muted}>
-                            {t(regions.length > 1 ? 'ops.conflicts.region.title' : 'ops.conflicts.output.lines', {
-                              index: formatNumber(region.index + 1),
-                              total: formatNumber(regions.length),
-                              start: formatNumber(region.start),
-                              end: formatNumber(region.end),
-                            })}
-                          </span>
-                          <span className={`${p2.chip} ${kind ? p2.chipGood : p2.chipWarn}`}>
-                            {t(kind === 'custom'
-                              ? 'ops.conflicts.region.custom'
-                              : kind ? 'ops.conflicts.region.decided' : 'ops.conflicts.region.pending')}
-                          </span>
-                          <span className={p2.spacer} />
-                          <div className={`${p2.regionActions} ${p2.conflictChoices}`}>
-                            <button
-                              type="button"
-                              className={kind === 'both' ? p2.choiceOn : p2.secondary}
-                              aria-pressed={kind === 'both'}
-                              disabled={!editable}
-                              title={t('ops.conflicts.choice.both', { first: oursName, second: theirsName })}
-                              onClick={() => choose(region, presetChoice(region, 'both'))}
-                            >
-                              {t('ops.conflicts.choice.bothShort')}
-                            </button>
-                            {region.base.length ? (
-                              <button
-                                type="button"
-                                className={kind === 'base' ? p2.choiceOn : p2.secondary}
-                                aria-pressed={kind === 'base'}
-                                disabled={!editable}
-                                title={t('ops.conflicts.choice.base')}
-                                onClick={() => choose(region, presetChoice(region, 'base'))}
-                              >
-                                {t('ops.conflicts.choice.origin')}
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              className={linesOn ? p2.choiceOn : p2.secondary}
-                              aria-pressed={linesOn}
-                              disabled={!editable}
-                              onClick={() => setLineMode({ ...lineMode, [region.index]: !linesOn })}
-                            >
-                              {t('ops.conflicts.choice.lines')}
-                            </button>
-                          </div>
-                        </div>
-                        {linesOn ? (
-                          <div className={p2.regionSides}>
-                            <div className={p2.regionSide}>
-                              <span className={p2.regionSideTitle}>
-                                <span className={p2.good}>{oursName}</span>
-                              </span>
-                              {renderLines(region, 'ours', choice)}
-                            </div>
-                            <div className={p2.regionSide}>
-                              <span className={p2.regionSideTitle}>
-                                <span className={p2.diffNameTheirs}>{theirsName}</span>
-                              </span>
-                              {renderLines(region, 'theirs', choice)}
-                            </div>
-                          </div>
-                        ) : (
-                          <div className={p2.diff}>
-                            <button
-                              type="button"
-                              className={`${p2.diffHead} ${kind === 'ours' || kind === 'both' ? p2.diffHeadOn : ''}`}
-                              aria-label={t('ops.conflicts.choice.keep', { name: oursName })}
-                              disabled={!editable}
-                              onClick={() => choose(region, presetChoice(region, 'ours'))}
-                            >
-                              <span className={p2.good}>{oursName}</span>
-                              <span className={p2.diffVerb}>{keepLabel(kind, 'ours')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              className={`${p2.diffHead} ${kind === 'theirs' || kind === 'both' ? p2.diffHeadOn : ''}`}
-                              aria-label={t('ops.conflicts.choice.keep', { name: theirsName })}
-                              disabled={!editable}
-                              onClick={() => choose(region, presetChoice(region, 'theirs'))}
-                            >
-                              <span className={p2.diffNameTheirs}>{theirsName}</span>
-                              <span className={p2.diffVerb}>{keepLabel(kind, 'theirs')}</span>
-                            </button>
-                            {rows.flatMap((_, rowIndex) => [sideCell('ours', rowIndex), sideCell('theirs', rowIndex)])}
-                          </div>
-                        )}
-                      </section>
-                    )
-                  })}
+              {activeRegion ? (
+                <div className={p2.regions} aria-label={t('ops.conflicts.regionsAria')}>
+                  {renderRegion(activeRegion)}
                 </div>
               ) : view ? (
                 <div className={p2.regionActions} style={{ padding: '8px 12px' }}>
@@ -699,36 +754,22 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
                     <span className={p2.muted}>{t('ops.conflicts.manualEdited')}</span>
                   ) : null}
                   <span className={p2.spacer} />
-                  {regions.length > 1 && activeRegion ? (
-                    <>
-                      <button
-                        type="button"
-                        className={p2.ghost}
-                        disabled={activeRegion.index <= 0}
-                        onClick={() => showRegion(activeRegion.index - 1)}
-                      >
-                        {t('ops.conflicts.output.previous')}
-                      </button>
-                      <span className={p2.muted}>
-                        {t('ops.conflicts.output.position', {
-                          index: formatNumber(activeRegion.index + 1),
-                          total: formatNumber(regions.length),
-                        })}
-                      </span>
-                      <button
-                        type="button"
-                        className={p2.ghost}
-                        disabled={activeRegion.index >= regions.length - 1}
-                        onClick={() => showRegion(activeRegion.index + 1)}
-                      >
-                        {t('ops.conflicts.output.next')}
-                      </button>
-                    </>
-                  ) : null}
-                  {regions.length ? (
+                  {regions.length && !manualEdit ? (
                     <button type="button" className={p2.secondary} disabled={!editable} onClick={() => setEditing((open) => !open)}>
-                      {editing ? t('ops.conflicts.output.closeEdit') : t('ops.conflicts.output.edit')}
+                      {t(editing ? 'ops.conflicts.output.closeEdit' : 'ops.conflicts.fullResult')}
                     </button>
+                  ) : null}
+                  {undoChoice ? (
+                    <button type="button" className={p2.ghost} disabled={!editable}
+                      onClick={() => {
+                        setContent(undoChoice.content)
+                        setRegionChoices(undoChoice.choices)
+                        setManualEdit(undoChoice.manual)
+                        setEditing(undoChoice.editing)
+                        setAllowMarkers(undoChoice.allowMarkers)
+                        setUndoChoice(null)
+                        markDirty()
+                      }}>{t('ops.conflicts.undoChoice')}</button>
                   ) : null}
                   <button type="button" className={p2.ghost} disabled={!editable || !dirty} onClick={startOver}>
                     {t('ops.conflicts.startOver')}
@@ -754,17 +795,17 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
                     ))}
                   </div>
                 ) : (
-                <textarea
-                  className={regions.length ? p2.sortieEditor : undefined}
+                <LineEditor
                   value={content}
                   disabled={!editable}
-                  onChange={(event) => {
-                    setContent(event.target.value)
+                  onChange={(next) => {
+                    setContent(next)
+                    setUndoChoice(null)
                     setManualEdit(true)
                     markDirty()
                   }}
-                  spellCheck={false}
-                  aria-label={t('ops.conflicts.resolveAria')}
+                  ariaLabel={t('ops.conflicts.resolveAria')}
+                  focus={editorFocus}
                 />
                 )}
                 <div className={p2.footer}>
@@ -793,39 +834,39 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
             </div>
           )}
         </div>
-      </div>
       )}
-      {controllable ? (
-        <div className={p2.footerBar}>
-          <span className={p2.muted}>{operationLabel(state.operation, t)}</span>
-          <span className={p2.spacer} />
-          {skippable ? (
-            <button
-              type="button"
-              className={p2.secondary}
-              disabled={busy}
-              onClick={() => void operation('skip')}
-            >
-              {t('ops.conflicts.skip')}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className={files.length > 0 ? p2.secondary : p2.primary}
-            disabled={busy || files.length > 0}
-            onClick={() => void operation('continue')}
-          >
-            {t('ops.conflicts.continue')}
-          </button>
-          <button
-            type="button"
-            className={p2.danger}
-            disabled={busy}
-            onClick={() => setAbortOpen(true)}
-          >
-            {t('ops.conflicts.abort')}
-          </button>
-        </div>
+      {inspector ? createPortal(
+        <>
+          <div className={p2.conflictFiles}>
+            {files.length ? (
+              <section>
+                <h3>{t('ops.conflicts.filesHeader')} <span>{formatNumber(files.length)}</span></h3>
+                {files.map((path) => (
+                  <button type="button" key={path} className={p2.conflictFile} title={path}
+                    data-conflict-path={path} aria-current={path === selected && reviewedContent === undefined} disabled={busy}
+                    onClick={() => selectFile(path)}>
+                    <span className={p2.warn} aria-hidden="true">!</span>
+                    {fileLabel(path)}
+                    {(path === selected ? dirty : draftPaths.has(path)) ? <small>{t('ops.conflicts.draft')}</small> : null}
+                  </button>
+                ))}
+              </section>
+            ) : null}
+            {resolvedFiles.length ? (
+              <section>
+                <h3>{t('ops.conflicts.resolvedFiles')} <span>{formatNumber(resolvedFiles.length)}</span></h3>
+                {resolvedFiles.map((path) => (
+                  <button type="button" key={path} className={p2.conflictFile} title={path}
+                    aria-current={path === reviewPath} disabled={busy} onClick={() => setReviewPath(path)}>
+                    <span className={p2.good} aria-hidden="true">✓</span>
+                    {fileLabel(path)}
+                  </button>
+                ))}
+              </section>
+            ) : null}
+          </div>
+          {operationControls}
+        </>, inspector,
       ) : null}
 
       <ConfirmBar
@@ -846,8 +887,14 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
           void operationAbort(repoId, { acknowledged: true })
             .then(() => {
               if (!mounted.current) return
+              drafts.current.clear()
+              setDraftPaths(new Set())
+              setResolved(new Map())
+              setReviewPath(null)
+              editorPath.current = null
               dirtyRef.current = false
               setDirty(false)
+              setStale(false)
               setNotice(t('ops.conflicts.notice.aborted'))
               onMutated()
             })

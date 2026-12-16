@@ -21,6 +21,7 @@ pub struct CloneOptions {
     pub branch: Option<String>,
     pub depth: Option<u32>,
     pub recurse_submodules: bool,
+    pub sparse_paths: Option<Vec<String>>,
     /// Credentials for an HTTPS clone of the active GitLab instance.
     ///
     /// The token is written to a 0600 temporary file; Git reads it through a
@@ -162,6 +163,11 @@ pub fn clone(
     options: &CloneOptions,
 ) -> Result<PathBuf, AppError> {
     validate_remote_url(url)?;
+    let sparse_paths = options
+        .sparse_paths
+        .as_deref()
+        .map(crate::sparse::validate)
+        .transpose()?;
     let target = validate_destination(destination)?;
     let parent = target
         .parent()
@@ -189,6 +195,9 @@ pub fn clone(
     }
     if options.recurse_submodules {
         spec = spec.arg("--recurse-submodules");
+    }
+    if sparse_paths.is_some() {
+        spec = spec.arg("--sparse");
     }
     let askpass = options.https_auth.as_ref().map(askpass).transpose()?;
     if let Some(helper) = askpass.as_ref() {
@@ -254,6 +263,13 @@ pub fn clone(
             "Le dossier cloné n'est pas un worktree.",
         )
         .with_detail(canonical.display().to_string()));
+    }
+    if let Some(paths) = sparse_paths {
+        crate::sparse::set(runner, &canonical, &paths).map_err(|error| {
+            error.with_remediation(
+                "Le dépôt a été cloné. Ouvrez-le pour ajuster ses règles d’extraction sélective.",
+            )
+        })?;
     }
     Ok(canonical)
 }

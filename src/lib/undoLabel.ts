@@ -95,6 +95,7 @@ const PARAM_NAMES: string[][] = [
  */
 export function undoActionLabel(record: Pick<UndoEntry, 'label'>): string {
   const raw = record.label
+  if (raw === 'Abandon de modifications') return t('ops.recovery.discardedChanges')
   if (getLocale() === 'fr') {
     return raw
   }

@@ -161,6 +161,83 @@ pub fn read_detail(
     })
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StashFilePreview {
+    pub path: String,
+    pub collision: bool,
+    pub fingerprint: Option<String>,
+    revision: String,
+}
+
+/// Locate a path from the stash's changed-file list, including its untracked
+/// parent, and refuse collisions before changing the worktree.
+pub fn file_preview(
+    runner: &GitRunner,
+    worktree: &Path,
+    sha: &str,
+    path: &str,
+) -> Result<StashFilePreview, AppError> {
+    validate_relative_path(path)?;
+    let entry = find(runner, worktree, sha)?
+        .ok_or_else(|| AppError::not_found("Le stash n’existe plus."))?;
+    let file = read_detail(runner, worktree, &entry)?
+        .files
+        .into_iter()
+        .find(|file| file.path == path)
+        .ok_or_else(|| AppError::not_found("Ce fichier ne figure pas dans le stash."))?;
+    let exists = match std::fs::symlink_metadata(worktree.join(path)) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(AppError::internal(error.to_string())),
+    };
+    let tracked = runner
+        .run(
+            &CommandSpec::new(GitSubcommand::LsFiles, worktree)
+                .arg("--error-unmatch")
+                .path(path),
+        )?
+        .success();
+    let changed = read_status(runner, worktree, None)?
+        .entries
+        .into_iter()
+        .any(|change| change.path == path || change.orig_path.as_deref() == Some(path));
+    Ok(StashFilePreview {
+        path: path.to_owned(),
+        collision: changed || (exists && (file.revision.is_some() || !tracked)),
+        fingerprint: crate::index::fingerprint(worktree, path)?,
+        revision: file.revision.unwrap_or(entry.sha),
+    })
+}
+
+pub fn restore_file(
+    runner: &GitRunner,
+    worktree: &Path,
+    sha: &str,
+    path: &str,
+    fingerprint: Option<&str>,
+) -> Result<(), AppError> {
+    crate::history::ensure_idle(runner, worktree)?;
+    let preview = file_preview(runner, worktree, sha, path)?;
+    if preview.collision || preview.fingerprint.as_deref() != fingerprint {
+        return Err(AppError::new(
+            "stash.file_collision",
+            beebranch_core::ErrorCategory::Conflict,
+            "Le fichier local a changé ou entrerait en collision avec le stash.",
+        )
+        .with_param("path", path));
+    }
+    runner
+        .run(
+            &CommandSpec::new(GitSubcommand::Restore, worktree)
+                .arg(format!("--source={}", preview.revision))
+                .arg("--worktree")
+                .path(path),
+        )?
+        .ensure_success()?;
+    Ok(())
+}
+
 /// Apply a stash and keep it.
 pub fn apply(
     runner: &GitRunner,

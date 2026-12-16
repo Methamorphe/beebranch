@@ -20,7 +20,7 @@ type Props = {
   /** Connected forge user, when one is known. */
   userName: string | null
   /** Tab last requested from the gear or the account mark. */
-  settingsTab?: 'appearance' | 'profiles' | null
+  settingsTab?: import('./ProfilesPanel').SettingsTab | null
   onSelect: (view: ViewId) => void
   /** Opens the settings screen. */
   onSettings: () => void

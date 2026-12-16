@@ -1,118 +1,114 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { azureStatus, githubStatus, gitlabStatus, preferenceGet, preferenceSet } from '../ipc/commands'
 import { useI18n } from '../i18n'
-import { ForgeLogo } from './ForgeLogo'
-import { type ForgeHubTab } from './ForgeHubHeader'
+import { FORGE_NAMES, type ForgeProvider } from '../lib/forgeProjects'
+import { ForgeBrand } from './ForgeBrand'
+import type { ForgeHubScope, ForgeHubTab } from './ForgeHubHeader'
 import { AzurePanel } from './AzurePanel'
 import { GithubPanel } from './GithubPanel'
 import { GitlabPanel } from './GitlabPanel'
 import styles from './IntegrationsPanel.module.css'
 
-type Provider = 'gitlab' | 'github' | 'azure'
-
-const PROVIDER_LABEL: Record<Provider, string> = {
-  gitlab: 'GitLab',
-  github: 'GitHub',
-  azure: 'Azure DevOps',
-}
-
 type Props = {
-  provider: Provider
-  repoId?: string | null
-  generation?: number
+  provider: ForgeProvider
+  repoId: string | null
+  generation: number
+  scope: ForgeHubScope
+  section: ForgeHubTab
+  onSection: (tab: ForgeHubTab) => void
   onLinked?: () => void
-  onProvider: (provider: Provider) => void
+  onProvider: (provider: ForgeProvider) => void
 }
 
-const PROVIDERS: Provider[] = ['gitlab', 'github', 'azure']
+const PANELS = { gitlab: GitlabPanel, github: GithubPanel, azure: AzurePanel }
+const STATUS = { gitlab: gitlabStatus, github: githubStatus, azure: azureStatus }
+const PROVIDERS: ForgeProvider[] = ['gitlab', 'github', 'azure']
 const GROUP_KEY = 'ui.integrations.groupProjects'
 
-/**
- * One screen for every forge. A provider tab sits above the reviews, projects
- * and connection tabs that already belong to that forge.
- */
-export function IntegrationsPanel({ provider, repoId = null, generation = 0, onLinked, onProvider }: Props) {
+type Connection = 'loading' | 'connected' | 'disconnected' | 'unavailable'
+const CONNECTION_LABEL = {
+  loading: 'common.loading',
+  connected: 'forge.connect.badge.connected',
+  disconnected: 'forge.hub.disconnected',
+  unavailable: 'forge.hub.connectionUnavailable',
+} as const
+
+export function IntegrationsPanel({ provider, repoId, generation, scope, section, onSection, onLinked, onProvider }: Props) {
   const { t } = useI18n()
-  const [connected, setConnected] = useState<Record<Provider, boolean>>({ gitlab: false, github: false, azure: false })
-  const [section, setSection] = useState<ForgeHubTab>('projects')
-  const [grouped, setGrouped] = useState(false)
-  const [groupReady, setGroupReady] = useState(false)
-  const [collapsed, setCollapsed] = useState<Record<Provider, ReadonlySet<string>>>({
-    gitlab: new Set(),
-    github: new Set(),
-    azure: new Set(),
+  const [connections, setConnections] = useState<Record<ForgeProvider, Connection>>({
+    gitlab: 'loading', github: 'loading', azure: 'loading',
   })
-  const toggleGroup = (id: Provider, key: string) => {
-    setCollapsed((current) => {
-      const next = new Set(current[id])
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return { ...current, [id]: next }
-    })
-  }
+  const [grouped, setGrouped] = useState(false)
+  const groupEdited = useRef(false)
+  const [collapsed, setCollapsed] = useState<Record<ForgeProvider, ReadonlySet<string>>>({
+    gitlab: new Set(), github: new Set(), azure: new Set(),
+  })
 
   useEffect(() => {
-    let cancelled = false
-    void preferenceGet(GROUP_KEY)
-      .then((value) => {
-        if (cancelled) return
-        setGrouped(value === 'true')
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) setGroupReady(true)
-      })
-    return () => {
-      cancelled = true
-    }
+    let disposed = false
+    void preferenceGet(GROUP_KEY).then((value) => {
+      if (!disposed && !groupEdited.current) setGrouped(value === 'true')
+    }).catch(() => undefined)
+    return () => { disposed = true }
   }, [])
 
   useEffect(() => {
-    if (!groupReady) return
-    void preferenceSet(GROUP_KEY, grouped ? 'true' : 'false').catch(() => undefined)
-  }, [grouped, groupReady])
-
-  useEffect(() => {
-    let cancelled = false
-    void Promise.allSettled([gitlabStatus(), githubStatus(), azureStatus()]).then(([gitlab, github, azure]) => {
-      if (cancelled) return
-      setConnected({
-        gitlab: gitlab.status === 'fulfilled' && gitlab.value.connected,
-        github: github.status === 'fulfilled' && github.value.connected,
-        azure: azure.status === 'fulfilled' && azure.value.connected,
+    let disposed = false
+    for (const id of PROVIDERS) {
+      void STATUS[id]().then((session) => {
+        if (!disposed) setConnections((current) => current[id] === 'loading'
+          ? { ...current, [id]: session.connected ? 'connected' : 'disconnected' }
+          : current)
+      }).catch(() => {
+        if (!disposed) setConnections((current) => current[id] === 'loading'
+          ? { ...current, [id]: 'unavailable' } : current)
       })
-    })
-    return () => {
-      cancelled = true
     }
-  }, [provider, generation])
+    return () => { disposed = true }
+  }, [])
 
+  const onSessionChange = useCallback((connected: boolean | null) => {
+    setConnections((current) => ({
+      ...current,
+      [provider]: connected === null ? 'unavailable' : connected ? 'connected' : 'disconnected',
+    }))
+  }, [provider])
+
+  const Panel = PANELS[provider]
   return (
     <div className={styles.shell}>
-      <div className={styles.providers} role="tablist" aria-label={t('forge.hub.integrations')}>
+      <div className={styles.layout}>
+      <nav className={styles.providers} aria-label={t('forge.hub.providers')}>
+        <span className={styles.railTitle} aria-hidden="true">{t('forge.hub.providers')}</span>
         {PROVIDERS.map((id) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            data-forge-link={id}
-            aria-selected={provider === id}
-            onClick={() => onProvider(id)}
-          >
-            <ForgeLogo provider={id} />
-            <span>{PROVIDER_LABEL[id]}</span>
-            <i data-connected={connected[id]} aria-hidden="true" />
+          <button key={id} type="button" data-forge-link={id}
+            aria-current={id === provider ? 'true' : undefined}
+            onClick={() => onProvider(id)}>
+            <ForgeBrand provider={id} />
+            <span className={styles.providerCopy}>
+              <strong>{FORGE_NAMES[id]}</strong>
+              <small data-state={connections[id]}>{t(CONNECTION_LABEL[connections[id]])}</small>
+            </span>
           </button>
         ))}
-      </div>
+      </nav>
       <div className={styles.body}>
-        {provider === 'github' ? (
-          <GithubPanel repoId={repoId} generation={generation} onLinked={onLinked} hubTab={section} onHubTab={setSection} grouped={grouped} onGrouped={setGrouped} collapsedGroups={collapsed.github} onToggleGroup={(key) => toggleGroup('github', key)} />
-        ) : provider === 'azure' ? (
-          <AzurePanel repoId={repoId} generation={generation} onLinked={onLinked} hubTab={section} onHubTab={setSection} grouped={grouped} onGrouped={setGrouped} collapsedGroups={collapsed.azure} onToggleGroup={(key) => toggleGroup('azure', key)} />
-        ) : (
-          <GitlabPanel repoId={repoId} generation={generation} onLinked={onLinked} hubTab={section} onHubTab={setSection} grouped={grouped} onGrouped={setGrouped} collapsedGroups={collapsed.gitlab} onToggleGroup={(key) => toggleGroup('gitlab', key)} />
-        )}
+        <Panel repoId={repoId} generation={generation} scope={scope} onLinked={onLinked}
+          hubTab={section} onHubTab={onSection} onSessionChange={onSessionChange}
+          grouped={grouped} onGrouped={(next) => {
+            groupEdited.current = true
+            setGrouped(next)
+            void preferenceSet(GROUP_KEY, String(next)).catch(() => undefined)
+          }}
+          collapsedGroups={collapsed[provider]} onToggleGroup={(key) => {
+            setCollapsed((current) => {
+              const next = new Set(current[provider])
+              if (next.has(key)) next.delete(key)
+              else next.add(key)
+              return { ...current, [provider]: next }
+            })
+          }} />
+      </div>
       </div>
     </div>
   )

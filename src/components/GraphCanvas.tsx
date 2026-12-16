@@ -14,10 +14,12 @@ import type { CommitSummary, GraphRow, RefEntry } from '../types/git'
 import {
   COLUMN_CEILINGS,
   COLUMN_FLOORS,
+  DEFAULT_AUTHOR_WIDTH,
+  MIN_VISIBLE_AUTHOR_WIDTH,
   MIN_MESSAGE_WIDTH,
   boundColumnWidths,
-  clampColumnWidths,
   graphContentWidth,
+  graphDisplayColumns,
   type GraphColumnWidths,
 } from '../lib/layout'
 import { Resizer } from './Resizer'
@@ -65,6 +67,7 @@ import {
   type LucideCanvasNode,
 } from '../lib/lucideCanvas'
 import { ToolbarIcon } from './ToolbarIcon'
+import { graphWipLane } from '../lib/graphWip'
 import styles from './GraphCanvas.module.css'
 
 export type MrBadge = {
@@ -86,11 +89,14 @@ type Props = {
   worktreeRow?: ReactNode
   headerTools?: ReactNode
   columnWidths?: GraphColumnWidths | null
+  authorVisible?: boolean
   onColumnWidthsChange?: (widths: GraphColumnWidths | null) => void
   commits: CommitSummary[]
   rows: GraphRow[]
   selected?: string
   reveal?: { sha: string; serial: number }
+  /** Author email to keep at full opacity; other commits are dimmed. */
+  highlightAuthor?: string | null
   /** SHAs matching the in-graph find query; drawn with a soft row tint. */
   findHits?: ReadonlySet<string>
   mrBadges?: Record<string, MrBadge>
@@ -222,7 +228,7 @@ function defaultColumns(lanes: number, desiredRefs = 140): GraphColumnWidths {
   // Date and time on one line. 150 px fits a 12-hour system date
   // (`12/31/2026, 12:00 PM`, about 122 px at 12 px) plus the cell padding.
   const refs = Math.max(96, Math.min(desiredRefs, COLUMN_CEILINGS.refs))
-  return boundColumnWidths({ refs, graph, author: 130, date: 150 })
+  return boundColumnWidths({ refs, graph, author: DEFAULT_AUTHOR_WIDTH, date: 150 })
 }
 
 /** Linear blend used for branch-tinted rows. */
@@ -409,11 +415,13 @@ export function GraphCanvas({
   worktreeRow,
   headerTools,
   columnWidths = null,
+  authorVisible = true,
   onColumnWidthsChange,
   commits,
   rows,
   selected,
   reveal,
+  highlightAuthor = null,
   findHits,
   mrBadges,
   onSelect,
@@ -440,7 +448,17 @@ export function GraphCanvas({
   const [viewportWidth, setViewportWidth] = useState(1000)
   const { locale, t } = useI18n()
   const [dateFormat, setDateFormat] = useState<GraphDateFormat>(getGraphDateFormat)
-  const maxLanes = useMemo(() => rows.reduce((max, row) => Math.max(max, row.laneCount), 1), [rows])
+  const headIndex = useMemo(() => commits.findIndex(isHeadCommit), [commits])
+  const hasWorktree = Boolean(worktreeRow)
+  /** Column of the working-tree marker, linked to HEAD by a dashed line. */
+  const wipLane = useMemo(
+    () => (hasWorktree ? graphWipLane(rows, headIndex, pin) : null),
+    [hasWorktree, rows, headIndex, pin],
+  )
+  const maxLanes = useMemo(
+    () => rows.reduce((max, row) => Math.max(max, row.laneCount), wipLane === null ? 1 : wipLane + 1),
+    [rows, wipLane],
+  )
   // Every visible ref of a commit, in draw order. Locals and remotes that
   // share a short name on the same commit fold into one pill: `develop`,
   // `origin/develop` and `gitlab/develop` are one branch, with a glyph per remote.
@@ -483,13 +501,13 @@ export function GraphCanvas({
     () => boundColumnWidths(columnWidths ?? defaultColumns(maxLanes, refsWidth)),
     [columnWidths, maxLanes, refsWidth],
   )
-  const contentWidth = useMemo(
-    () => Math.max(viewportWidth, graphContentWidth(wantedColumns)),
-    [viewportWidth, wantedColumns],
-  )
   const layout = useMemo(
-    () => clampColumnWidths(contentWidth, wantedColumns),
-    [contentWidth, wantedColumns],
+    () => graphDisplayColumns(viewportWidth, wantedColumns, authorVisible),
+    [viewportWidth, wantedColumns, authorVisible],
+  )
+  const contentWidth = useMemo(
+    () => Math.max(viewportWidth, graphContentWidth(layout)),
+    [viewportWidth, layout],
   )
   const closestBranches = useMemo(() => {
     const tips: [string, BadgeRef[]][] = []
@@ -501,8 +519,7 @@ export function GraphCanvas({
   }, [commits, decorations])
   const laneLayout = useMemo(() => graphLaneLayout(layout, maxLanes), [layout, maxLanes])
   const headLane = useMemo(() => {
-    const found = commits.findIndex(isHeadCommit)
-    const index = found >= 0 ? found : 0
+    const index = headIndex >= 0 ? headIndex : 0
     const logical = rows[index]?.nodeLane ?? 0
     const palette = lanePalette(theme === 'light')
     return {
@@ -510,12 +527,13 @@ export function GraphCanvas({
       sha: commits[index]?.sha ?? '',
       logical,
       x: laneLayout.laneX(visualNodeLane(logical, index, pin)) - layout.refs,
+      wipX: laneLayout.laneX(wipLane ?? visualNodeLane(logical, index, pin)) - layout.refs,
       color: palette[logical % palette.length]!,
     }
-  }, [commits, rows, pin, laneLayout, layout.refs, theme])
+  }, [commits, rows, headIndex, wipLane, pin, laneLayout, layout.refs, theme])
   const maxColumn = (key: keyof GraphColumnWidths) => COLUMN_CEILINGS[key]
   const resizeColumn = (key: keyof GraphColumnWidths, value: number) => {
-    onColumnWidthsChange?.(boundColumnWidths({ ...layout, [key]: value }))
+    onColumnWidthsChange?.(boundColumnWidths({ ...wantedColumns, [key]: value }))
   }
   const [refHover, setRefHover] = useState<RefAnchor | null>(null)
   const dragStart = useRef<{ entry: RefEntry; x: number; y: number } | null>(null)
@@ -567,6 +585,12 @@ export function GraphCanvas({
     () => focusTip ? graphBranchFocus(commits, rows, focusTip) : null,
     [commits, rows, focusTip],
   )
+  /** Commits by someone else while "highlight my commits" is on. */
+  const mineDimmed = useMemo(() => {
+    const email = highlightAuthor?.trim().toLowerCase()
+    if (!email) return null
+    return new Set(commits.filter((commit) => commit.author.email.toLowerCase() !== email).map((commit) => commit.sha))
+  }, [commits, highlightAuthor])
   const hoverBranch = useCallback((tip: string | null) => {
     if (focusCandidate.current === tip) return
     focusCandidate.current = tip
@@ -704,7 +728,9 @@ export function GraphCanvas({
       pin ? (lane === 0 ? pin.lane : lane === pin.lane ? 0 : lane) : lane
     const laneAt = (lane: number, index: number) =>
       pin && index > pin.row ? swapLane(lane) : lane
-    const alphaFor = (sha: string) => !branchFocus || branchFocus.ancestors.has(sha) ? 1 : UNFOCUSED_ALPHA
+    const alphaFor = (sha: string) => branchFocus
+      ? branchFocus.ancestors.has(sha) ? 1 : UNFOCUSED_ALPHA
+      : mineDimmed?.has(sha) ? UNFOCUSED_ALPHA : 1
     const stemLit = (sha: string, index: number) =>
       isHeadCommit(commits[index] ?? { refs: [] })
       || hoveredRef.current === index
@@ -873,6 +899,37 @@ export function GraphCanvas({
           }
         }
       }
+    }
+
+    // 3b. Working-tree link: a dashed line from the WIP marker above the
+    // history down to HEAD. When a newer branch occupies HEAD's column, the
+    // marker sits in a free column and the line turns into HEAD on its row.
+    const headRow = rows[headIndex]
+    if (wipLane !== null && headRow) {
+      const headCenter = headIndex * ROW_HEIGHT - scrollTop + ROW_HEIGHT / 2
+      const headX = laneX(pin !== null && headIndex >= pin.row ? swapLane(headRow.nodeLane) : headRow.nodeLane)
+      const wipX = laneX(wipLane)
+      context.save()
+      context.beginPath()
+      context.rect(col.refs, 0, col.graph, height)
+      context.clip()
+      context.globalAlpha = 1
+      context.strokeStyle = laneColor(headRow.nodeLane)
+      context.lineWidth = 1.5
+      context.setLineDash([3, 3])
+      context.beginPath()
+      context.moveTo(wipX, -scrollTop)
+      if (wipX === headX) {
+        context.lineTo(wipX, headCenter)
+      } else {
+        const radius = corner(headX, wipX)
+        const sign = wipX > headX ? 1 : -1
+        context.lineTo(wipX, headCenter - radius)
+        context.arcTo(wipX, headCenter, wipX - sign * radius, headCenter, radius)
+        context.lineTo(headX, headCenter)
+      }
+      context.stroke()
+      context.restore()
     }
 
     // 4. Commit nodes are drawn after every edge, so no line overpaints a dot.
@@ -1140,7 +1197,7 @@ export function GraphCanvas({
     for (const x of [col.refs, col.refs + col.graph, ...(col.author ? [width - col.author - col.date] : []), ...(col.date ? [width - col.date] : [])]) {
       if (x > 0) { context.beginPath(); context.moveTo(x + .5, 0); context.lineTo(x + .5, height); context.stroke() }
     }
-  }, [commits, rows, selected, findHits, mrBadges, picked, maxLanes, layout, decorations, closestBranches, pin, locale, dateFormat, branchFocus, contentWidth])
+  }, [commits, rows, selected, findHits, mrBadges, picked, maxLanes, layout, decorations, closestBranches, pin, locale, dateFormat, branchFocus, contentWidth, mineDimmed, headIndex, wipLane])
 
   useLayoutEffect(() => {
     drawRef.current = draw
@@ -1797,7 +1854,7 @@ export function GraphCanvas({
   }
 
   return (
-    <div className={styles.wrap} style={{ '--refs-width': `${layout.refs}px`, '--graph-width': `${layout.graph}px`, '--graph-head-x': `${headLane.x}px`, '--graph-head-color': headLane.color, '--author-width': `${layout.author}px`, '--date-width': `${layout.date}px`, '--graph-content-width': `${contentWidth}px` } as React.CSSProperties}>
+    <div className={styles.wrap} style={{ '--refs-width': `${layout.refs}px`, '--graph-width': `${layout.graph}px`, '--graph-head-x': `${headLane.x}px`, '--graph-wip-x': `${headLane.wipX}px`, '--graph-head-color': headLane.color, '--author-width': `${layout.author}px`, '--date-width': `${layout.date}px`, '--graph-content-width': `${contentWidth}px` } as React.CSSProperties}>
       <div className={styles.headClip} ref={headClipRef} data-role="graph-head" onScroll={(event) => {
         const container = containerRef.current
         const left = event.currentTarget.scrollLeft
@@ -1811,7 +1868,7 @@ export function GraphCanvas({
             <button type="button" className={styles.addRef} data-frame="icon" title={t('graph.branch.createTitle')} aria-label={t('graph.branch.create')} onClick={() => onBranchRequest(selected ?? null)}><ToolbarIcon name="plus" size={14} /></button>
           ) : null}
         </div>
-        <span>{t('graph.column.graph')}</span><div className={styles.messageHeader}><span>{t('graph.column.message')}</span>{headerTools}</div><span>{layout.author ? t('graph.column.author') : ''}</span><span>{layout.date ? t('graph.column.date') : ''}</span>
+        <span>{t('graph.column.graph')}</span><div className={styles.messageHeader}><span>{t('graph.column.message')}</span>{headerTools}</div><span data-column="author">{layout.author ? t('graph.column.author') : ''}</span><span>{layout.date ? t('graph.column.date') : ''}</span>
       </div>
       {([
         ['refs', 'graph.resizer.refs', 'right'],
@@ -1836,7 +1893,7 @@ export function GraphCanvas({
             label={t(labelKey)}
             side={side}
             value={layout[key]}
-            min={COLUMN_FLOORS[key]}
+            min={key === 'author' ? MIN_VISIBLE_AUTHOR_WIDTH : COLUMN_FLOORS[key]}
             max={maxColumn(key)}
             onChange={(value) => resizeColumn(key, value)}
             onReset={() => onColumnWidthsChange?.(null)}
@@ -1948,7 +2005,7 @@ export function GraphCanvas({
           onClose={() => setPendingPick(null)}
         />
       ) : null}
-      {refHover ? <GraphRefPopover anchor={refHover} entries={refEntries} remoteUrls={remoteUrls} disabled={checkoutDisabled || !onCheckoutRef} elementRef={popupRef} onEnter={cancelRefClose} onLeave={() => { hoverBranch(null); closeRefSoon() }} onHoverRef={(raw) => { const entry = raw ? resolveGraphRef(raw, refEntries) : undefined; hoverBranch(isCheckoutableRef(entry) ? refHover.commit.sha : null) }} onCheckout={checkoutRef} onClose={() => { hoverBranch(null); setRefHover(null); canvasRef.current?.focus() }} /> : null}
+      {refHover ? <GraphRefPopover anchor={refHover} entries={refEntries} remoteUrls={remoteUrls} disabled={checkoutDisabled || !onCheckoutRef} elementRef={popupRef} onEnter={cancelRefClose} onLeave={() => { hoverBranch(null); closeRefSoon() }} onHoverRef={(raw) => { const entry = raw ? resolveGraphRef(raw, refEntries) : undefined; hoverBranch(isCheckoutableRef(entry) ? refHover.commit.sha : null) }} onCheckout={checkoutRef} onRefMenu={onRefContextMenu ? (entry, x, y) => { hoverBranch(null); setRefHover(null); onRefContextMenu(entry, x, y) } : undefined} onClose={() => { hoverBranch(null); setRefHover(null); canvasRef.current?.focus() }} /> : null}
       <span className={styles.srOnly} role="status" data-role="graph-selection">{selected ? commits.find((commit) => commit.sha === selected)?.subject : ''}</span>
     </div>
   )

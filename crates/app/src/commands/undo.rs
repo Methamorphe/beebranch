@@ -8,6 +8,9 @@
 
 use std::sync::{Arc, Mutex};
 
+use std::io::Write;
+
+use base64::{engine::general_purpose::STANDARD, Engine};
 use beebranch_core::{AppError, ErrorCategory, RepoState};
 use beebranch_git::session::{InvalidationArea, RepoSession};
 use beebranch_git::undo::{self, Fingerprint, ReversibleAction};
@@ -156,6 +159,48 @@ pub async fn undo_failed(
             .iter()
             .map(plain)
             .collect())
+    })
+    .await
+    .map_err(crate::error::join_error)?
+}
+
+#[tauri::command]
+pub async fn undo_export_discard(
+    state: State<'_, AppState>,
+    id: String,
+    path: std::path::PathBuf,
+) -> Result<(), AppError> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if !path.is_absolute() {
+            return Err(AppError::invalid_input(
+                "Choisissez une destination absolue.",
+            ));
+        }
+        let record = store
+            .undo_record(&id)
+            .map_err(store_error)?
+            .filter(|record| record.kind == "discard.patch" && record.state != UndoState::Evicted)
+            .ok_or_else(|| {
+                AppError::not_found("Le patch de récupération n’est plus disponible.")
+            })?;
+        let ReversibleAction::DiscardPatch { encoded, .. } =
+            serde_json::from_str(&record.undo_json)
+                .map_err(|error| AppError::internal(error.to_string()))?
+        else {
+            return Err(AppError::invalid_input("Cet abandon n’a pas de patch."));
+        };
+        let patch = STANDARD
+            .decode(encoded)
+            .map_err(|error| AppError::internal(error.to_string()))?;
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| AppError::internal(error.to_string()))?;
+        file.write_all(&patch)
+            .and_then(|_| file.sync_all())
+            .map_err(|error| AppError::internal(error.to_string()))
     })
     .await
     .map_err(crate::error::join_error)?
