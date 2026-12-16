@@ -1,22 +1,48 @@
 # Changelog
 
-## [Unreleased]
+## [2.3.0] — 2026-12-16
 
 ### Added
 
-- **Operation journals show how long an action took**: a push that ran for two minutes reads `2 min 0 s` in the activity log, the status-bar operations list and the recovery journal. Ten seconds or more stay in the main text colour so a slow command is visible at a glance.
+- **Status sections fold and resize**: each section of the Files panel (To stage, Ready to commit, Conflicts, Ignored, New commit) folds from its chevron or title while keeping its count, selection box and bulk action; a separator resizes open sections by mouse or keyboard, double-click restores defaults, sizes are stored as weights (`ui.status.sections`), and New commit fills the remaining height.
+- **The commit draft survives a restart**: the message is kept per repository in `ui.commitDraft.<repoId>` and restored on reopen; an empty draft clears it.
+- **Files stage from the keyboard**: Space or Enter stages or unstages the focused file — the whole selection when it is part of it — and focus moves to the next file of the same group; conflicting files keep Enter for Conflicts.
+- **Git shortcuts and commit helpers**: Fetch `⌘⇧R`, Pull `⌘⇧L`, Push `⌘⇧P`, Stash `⌘⇧S` and Go to HEAD `⌘⇧H` join the palette; a Type menu prefixes or replaces a Conventional Commit type, Recent lists the last ten messages committed from the panel per repository, and the home screen links Azure DevOps.
+- **Find yourself in the graph**: a HEAD button and shortcut reveal the checked-out commit, and *Highlight my commits* dims commits whose author is not the repository's `user.email`; long folder paths truncate from the start so the folder next to the file stays visible.
+- **Conflict resolution workspace and editor**: conflicts get their own workspace, the output editor shows line numbers, scrolls to the active conflict and selects it, and after manual edits the focus goes to the first remaining `<<<<<<<` marker.
+- **Guided, resumable Gitflow**: enable Gitflow per repository and start feature, release and hotfix branches; the plan previews target SHAs, records progress before each merge, tags the production SHA for a release or hotfix, resumes after a conflict from Git settings, recognises completed steps by their Git result, offers to delete the source branch after success and re-checks branch tips.
+- **Interactive history plans**: prepare a cherry-pick series and continue, skip or abort it; prepare a squash merge in the index and leave the final commit to the user; rebase a contiguous linear range after reviewing its SHAs; check conflicts against a target branch without touching the repository.
+- **Sparse checkout and custom Git**: configure sparse checkout when cloning or in repository settings, preview hidden paths and block applying rules that would touch local changes; validate and persist a custom Git executable, fall back to system Git when it becomes unavailable, and show the Git in use in settings.
+- **Pull keeps local changes**: local modifications are stashed around a pull and the index is restored afterwards, a stash is kept when restoration conflicts, and grouped pulls follow the same path.
+- **Reviewed pull and shared strategy**: the pull strategy is shared between the toolbar, the sync panel and the palette; the branch is fetched before pulling, risky integrations are confirmed and pinned to the reviewed SHA with one preview refresh if the branch moved.
+- **Discards are recoverable**: discarding a file or hunk writes a durable recovery point first; the patch is reversible through Undo/Redo with file and mode checks, can be exported from recovery — even after a restart — and its data leaves the active stack when the journal entry expires.
+- **Stashes restore one file and can be renamed**: restore a tracked or untracked file from a stash without touching the index or dropping the stash, detect collisions before restoring and re-check at write time, and rename stashes per repository and SHA across worktrees.
+- **Commit templates and push after commit**: a Git `commit.template` or a local BeeBranch template per repository pre-fills the message; an optional push after commit pins the created SHA, keeps the commit when the push fails, and offers retry or rejection resolution.
+- **Fetch updates every remote**: the toolbar and palette Fetch commands run `git fetch` on all remotes while the sync panel still offers a single-remote fetch; auto-fetch defaults to one minute for new repositories.
+- **Commit leaves the editor**: after a commit the central editor closes and a toast offers the SHA, Copy and Undo; hook output stays while the commit runs or if it failed.
+- **Operation durations** appear in the activity log, the status-bar operations list and the recovery journal; ten seconds or more stay in the main text colour.
+- **Side-by-side diffs scroll like two editors**: equal panes with their own scrollbars stay in sync, line numbers stay pinned and the minimap is hidden.
+- **Staging selects the next file**: + opens the file below — or above when it was last — and − does the same in Ready to commit.
+- **Missing workspace repositories can be removed** from the warning toast when their worktree no longer exists.
+- **Pipeline status keeps one forge** when a repository is linked to several forges, preferring a matching fetch remote then GitLab.
 
 ### Changed
 
-- **Pipeline status ignores the tracking remote**: when a repository is linked to more than one forge, the toolbar and the pipelines panel keep the same CI (a matching fetch remote, then GitLab) instead of switching when the current branch tracks GitHub or Azure.
-- **Fetch updates every remote**: the toolbar Fetch button and the command palette Fetch command run `git fetch` on all remotes, so a commit pushed to GitHub still appears while the current branch tracks GitLab. The sync panel still offers a single-remote fetch.
-- **A successful commit leaves the file editor**: SHA, Copy and Undo move to a toast; the central diff/editor closes, the file list on the right stays. Hook output stays only while the commit runs, or if it failed.
+- **The commit composer is a section of the Files panel**: its message field takes the available height instead of a fixed 132 px and the native textarea resize handle is gone; the form stays visible when the status cannot be read.
+- **Confirmation dialogs float**: shared confirmations sit above the content without moving it, and the alert colour is reserved for risky actions.
 
 ### Fixed
 
-- **Side-by-side diffs scroll like two editors**: old and new sit in equal panes, each with its own scrollbar, and the two stay in sync. Line numbers stay pinned on the left of each pane. The yellow minimap is hidden in this mode. Word wrap still folds lines inside the column.
-- **A missing workspace repository can be dropped from the toast**: opening a workspace that still lists a deleted worktree offers *Remove from workspace*, so the warning does not come back on the next switch.
-- **Staging a file with + selects the next one**: the file below in *To stage* opens, or the one above when it was the last row; − does the same in *Ready to commit*.
+- **Pull from the context menu follows the upstream branch**: after changing a branch's upstream, Pull (fast-forward only) uses the upstream remote and branch instead of the local name, and the confirmation names the right branch.
+- **Cherry-pick and revert a merge commit**: a selection containing a merge passes `-m 1` and applies relative to the first parent; the allowlist accepts `-m`/`--mainline` on cherry-pick and revert, and the preview diffs a merge against its first parent.
+- **Create a patch from any commit**: `patch::create` uses `git diff-tree --patch -r --root`, including merges against their first parent, instead of the disallowed `git show --patch`.
+- **Right-click opens the branch menu in the chip popover**: the `+N` list suppresses the WebView menu, opens the same branch menu on right click and keyboard (`ContextMenu`, `Shift+F10`), and inactive rows use `aria-disabled` so the current branch is reachable.
+- **The WIP marker links to HEAD**: when another lane occupies HEAD's column, the WIP moves to the first free lane right of it and a dashed line in HEAD's colour runs from the top of the history to HEAD; when the column is free the marker stays above HEAD's lane.
+- **Every remote branch is fetched on opening a repository** even for single-branch refspecs (`--refmap=`), and remotes are fetched when activating a repository tab.
+
+### Security
+
+- **Dependency advisories remediated**: Tauri updater 2.14.1 and ZIP 9.9.0, cookie 0.18.3, and the upstream GLib fix backported to the vendored 0.18.5 crate.
 
 ## [2.2.0] — 2026-11-26
 
