@@ -499,7 +499,6 @@
   .setting { align-items: flex-start; flex-direction: column; gap: 10px; }
   .settingControls { width: 100%; }
   .settingControls input, .settingControls select { width: 100%; }
-  .conflictGrid { min-height: 650px; flex-shrink: 0; }
   .footer, .resolveHeader, .sideHeader { flex-wrap: wrap; }
 }
 
@@ -1491,7 +1490,7 @@
 
 .diff {
   display: grid;
-  grid-template-columns: minmax(min-content, 1fr) minmax(min-content, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
   overflow: auto;
   border: 1px solid var(--border);
@@ -1501,7 +1500,7 @@
 
 .diffHead,
 .diffLine {
-  min-width: max-content;
+  min-width: 0;
 }
 
 .diffHead {
@@ -1565,10 +1564,6 @@
   user-select: none;
 }
 
-.diffLine code {
-  white-space: pre;
-}
-
 .diffSame code {
   color: var(--muted);
 }
@@ -1611,6 +1606,7 @@
 }
 
 .sortie {
+  flex: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1795,17 +1791,95 @@
   border-radius: 0;
 }
 
-.conflictsScreen .diffHead:nth-child(2),
-.conflictsScreen .diffLine:nth-child(even) { border-left: 1px solid var(--border); }
+.conflictsScreen .conflictGrid:has(> .comparisonTools) {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+.comparisonTools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  align-items: center;
+}
+
+.comparisonTools button { display: none; }
+.comparisonTools button.secondary[aria-pressed='true'] { background: var(--accent-soft); color: var(--accent-text); }
+.comparisonSide { min-width: 0; }
+.comparisonSide + .comparisonSide { border-left: 1px solid var(--border); }
+.conflictSideName span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.diffVerb { overflow-wrap: anywhere; }
+.comparisonPane {
+  overflow: auto;
+  max-height: 35cqh;
+  min-height: 2em;
+  scrollbar-gutter: stable;
+}
+
+.comparisonLines {
+  width: max-content;
+  min-width: 100%;
+  max-width: 175%;
+}
+
+.diff[data-wrap='true'] .comparisonLines { max-width: 100%; }
+.comparisonPane::after {
+  content: '';
+  display: block;
+  width: calc(100% + var(--comparison-travel, 0px));
+  height: 1px;
+}
 
 .conflictsScreen .diffLine {
-  align-items: center;
-  grid-template-columns: 14px 34px max-content;
+  grid-template-columns: 24px 6ch minmax(0, 1fr);
+  padding: 0;
+  gap: 0;
+}
+.diffLine code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 2px 6px;
+}
+.conflictsScreen .diffLine input,
+.conflictsScreen .diffNum {
+  position: sticky;
+  left: 0;
+  margin: 0;
+  background: var(--surface);
+  z-index: 1;
 }
 .conflictsScreen .diffLine input {
-  margin: 0;
+  appearance: auto;
+  margin: 5px;
+  left: 5px;
   accent-color: var(--accent);
+  box-shadow: 0 0 0 5px var(--surface);
 }
+.conflictsScreen .diffNum {
+  left: 24px;
+  padding: 2px;
+  align-self: stretch;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 850px) {
+  .conflictsScreen .diff { grid-template-columns: minmax(0, 1fr); }
+  .comparisonSide + .comparisonSide { border-top: 1px solid var(--border); }
+  .comparisonPane { max-height: 26cqh; }
+  .diffPad { display: none; }
+}
+
+@container (max-height: 560px) or ((max-width: 850px) and (max-height: 740px)) {
+  .comparisonTools button { display: inline-flex; }
+  .conflictGrid[data-result='true'] .regions,
+  .conflictGrid[data-result='false']:has(.comparisonTools) .sortie { display: none; }
+  .conflictsScreen .regions { max-height: none; flex: 1; }
+  .conflictsScreen .sortie { overflow: auto; }
+  .conflictsScreen .sortieBody { min-height: 5em; }
+}
+
 .conflictsScreen .diffLine:has(:checked) { box-shadow: inset 2px 0 var(--accent); }
 
 .conflictBase {

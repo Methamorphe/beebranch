@@ -108,6 +108,8 @@ const messages = {
   'ops.conflicts.resolvedFiles': 'Resolved files',
   'ops.conflicts.showBase': 'Show base',
   'ops.conflicts.undoChoice': 'Undo choice',
+  'ops.conflicts.compare': 'Compare',
+  'ops.conflicts.wrap': 'Fit to width',
   'ops.conflicts.pickLine': 'Keep line {line} from {name}',
   'ops.conflicts.reverseOrder': 'Reverse order',
   'ops.conflicts.closeResolved': 'Close result',
