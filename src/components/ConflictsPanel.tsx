@@ -32,6 +32,7 @@ import {
   type DiffToken,
   type RegionChoice,
 } from './conflictResolution'
+import { ConflictComparison } from './ConflictComparison'
 import p2 from './p2.module.css'
 
 type Props = {
@@ -121,6 +122,8 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
   const [resolved, setResolved] = useState<ReadonlyMap<string, string>>(new Map())
   const [reviewPath, setReviewPath] = useState<string | null>(null)
   const [editorRevision, setEditorRevision] = useState(0)
+  const [wrap, setWrap] = useState(false)
+  const [showResult, setShowResult] = useState(false)
   const [showBase, setShowBase] = useState(false)
   const [undoChoice, setUndoChoice] = useState<Pick<Draft, 'content' | 'choices' | 'manual' | 'editing' | 'allowMarkers'> | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -188,6 +191,7 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
       setManualEdit(draft?.manual ?? false)
       setActive(draft?.active ?? 0)
       setEditing(draft?.editing ?? false)
+      setShowResult(false)
       setAllowMarkers(draft?.allowMarkers ?? false)
       setUndoChoice(null)
     }
@@ -557,35 +561,50 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
             ) : null}
           </div>
         </div>
-        <div className={p2.diff}>
-          <button
-            type="button"
-            className={`${p2.diffHead} ${kind === 'ours' || kind === 'both' ? p2.diffHeadOn : ''}`}
-            aria-label={t('ops.conflicts.choice.keep', { name: oursName })}
-            disabled={!editable}
-            onClick={() => choose(region, presetChoice(region, 'ours'))}
-          >
-            <span className={p2.conflictSideName}>
-              <small>{t(names.source === 'rebase' ? 'ops.conflicts.role.base' : 'ops.conflicts.role.current')}</small>
-              <span className={p2.good}>{oursName}</span>
-            </span>
-            <span className={p2.diffVerb}>{keepLabel(kind, 'ours')}</span>
-          </button>
-          <button
-            type="button"
-            className={`${p2.diffHead} ${kind === 'theirs' || kind === 'both' ? p2.diffHeadOn : ''}`}
-            aria-label={t('ops.conflicts.choice.keep', { name: theirsName })}
-            disabled={!editable}
-            onClick={() => choose(region, presetChoice(region, 'theirs'))}
-          >
-            <span className={p2.conflictSideName}>
-              <small>{t(names.source === 'rebase' ? 'ops.conflicts.role.replayed' : 'ops.conflicts.role.incoming')}</small>
-              <span className={p2.diffNameTheirs}>{theirsName}</span>
-            </span>
-            <span className={p2.diffVerb}>{keepLabel(kind, 'theirs')}</span>
-          </button>
-          {rows.flatMap((_, rowIndex) => [sideCell('ours', rowIndex), sideCell('theirs', rowIndex)])}
-        </div>
+        <ConflictComparison
+          key={JSON.stringify([selected, region.index])}
+          wrap={wrap}
+          sides={[
+            {
+              name: oursName,
+              lines: rows.map((_, index) => sideCell('ours', index)),
+              header: (
+                <button
+                  type="button"
+                  className={`${p2.diffHead} ${kind === 'ours' || kind === 'both' ? p2.diffHeadOn : ''}`}
+                  aria-label={t('ops.conflicts.choice.keep', { name: oursName })}
+                  disabled={!editable}
+                  onClick={() => choose(region, presetChoice(region, 'ours'))}
+                >
+                  <span className={p2.conflictSideName}>
+                    <small>{t(names.source === 'rebase' ? 'ops.conflicts.role.base' : 'ops.conflicts.role.current')}</small>
+                    <span className={p2.good}>{oursName}</span>
+                  </span>
+                  <span className={p2.diffVerb}>{keepLabel(kind, 'ours')}</span>
+                </button>
+              ),
+            },
+            {
+              name: theirsName,
+              lines: rows.map((_, index) => sideCell('theirs', index)),
+              header: (
+                <button
+                  type="button"
+                  className={`${p2.diffHead} ${kind === 'theirs' || kind === 'both' ? p2.diffHeadOn : ''}`}
+                  aria-label={t('ops.conflicts.choice.keep', { name: theirsName })}
+                  disabled={!editable}
+                  onClick={() => choose(region, presetChoice(region, 'theirs'))}
+                >
+                  <span className={p2.conflictSideName}>
+                    <small>{t(names.source === 'rebase' ? 'ops.conflicts.role.replayed' : 'ops.conflicts.role.incoming')}</small>
+                    <span className={p2.diffNameTheirs}>{theirsName}</span>
+                  </span>
+                  <span className={p2.diffVerb}>{keepLabel(kind, 'theirs')}</span>
+                </button>
+              ),
+            },
+          ]}
+        />
         {showBase && base !== undefined ? (
           <section className={p2.conflictBase} aria-label={t('ops.conflicts.side.base')}>
             <span>{t('ops.conflicts.side.base')}</span>
@@ -714,7 +733,19 @@ function ConflictWorkspace({ repoId, generation, state, onMutated, onDirtyChange
               <p>{t('ops.conflicts.tooLargeBody')}</p>
             </div>
           ) : (
-            <div className={p2.conflictGrid}>
+            <div className={p2.conflictGrid} data-result={showResult}>
+              {activeRegion && (
+                <div className={p2.comparisonTools}>
+                  <button type="button" className={p2.secondary} aria-pressed={!showResult}
+                    onClick={() => setShowResult(false)}>{t('ops.conflicts.compare')}</button>
+                  <button type="button" className={p2.secondary} aria-pressed={showResult}
+                    onClick={() => setShowResult(true)}>{t('ops.conflicts.output')}</button>
+                  <label className={p2.checkbox}>
+                    <input type="checkbox" checked={wrap} onChange={event => setWrap(event.target.checked)} />
+                    {t('ops.conflicts.wrap')}
+                  </label>
+                </div>
+              )}
               {activeRegion ? (
                 <div className={p2.regions} aria-label={t('ops.conflicts.regionsAria')}>
                   {renderRegion(activeRegion)}

@@ -1188,7 +1188,33 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
     const files = document.querySelector('#conflict-files').getBoundingClientRect()
     return files.width > 0 && files.left >= editor.right - 1
   })()`)
+  // Stress the layout without changing the conflict fixture or the saved draft.
+  await evaluate(client, `document.querySelector('[data-conflict-pane] code').append('x'.repeat(4000))`)
+  await waitFor(client, `[...document.querySelectorAll('[data-conflict-pane]')].every(pane =>
+    pane.clientWidth > 0 && Math.abs(pane.scrollWidth - pane.clientWidth * 1.75) <= 2)`, 'bounded comparison width')
+  await evaluate(client, `document.querySelector('[data-conflict-pane]').scrollLeft = 10000`)
+  await waitFor(client, `(() => {
+    const [a, b] = document.querySelectorAll('[data-conflict-pane]')
+    return a.scrollLeft > 0 && a.scrollLeft === b.scrollLeft &&
+      a.querySelector('input').getBoundingClientRect().left >= a.getBoundingClientRect().left
+  })()`, 'synchronized comparison with visible checkboxes')
+  await evaluate(client, `document.querySelectorAll('[data-conflict-pane]')[1].scrollLeft = 0`)
+  await waitFor(client, `document.querySelector('[data-conflict-pane]').scrollLeft === 0`, 'reverse comparison scroll')
+  await evaluate(client, `document.querySelector('[data-conflict-pane] code').lastChild.remove()`)
   await click('[data-region="0"] input[aria-label*="theirs"]')
+  await evaluate(client, `(() => {
+    const grid = document.querySelector('[data-result]')
+    grid.style.width = '480px'
+    grid.style.maxHeight = '380px'
+  })()`)
+  await check('compact-comparison-stacks-sides', `(() => {
+    const [a, b] = document.querySelectorAll('[data-conflict-pane]')
+    return b.getBoundingClientRect().top >= a.getBoundingClientRect().bottom && a.clientWidth > 0
+  })()`)
+  await click('[data-result] > div:first-child button:nth-child(2)')
+  await waitFor(client, `document.querySelector('[data-kind="focus"] code')?.getBoundingClientRect().height > 0`, 'compact result visible')
+  await click('[data-result] > div:first-child button:first-child')
+  await evaluate(client, `document.querySelector('[data-result]').removeAttribute('style')`)
   await check('conflict-line-choice-writes-marker-free-result', `document.querySelector('[data-kind="focus"] code')?.textContent === 'theirs'`)
   await click('[data-conflict-path="src/lib.rs"]')
   await waitFor(client, `document.querySelector('[data-conflict-path="src/lib.rs"][aria-current="true"]') !== null`, 'second conflict')
