@@ -1,3 +1,4 @@
+import { LoaderCircle } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { open as openNativeDialog } from '@tauri-apps/plugin-dialog'
 import { formatNumber, t, useI18n } from '../i18n'
@@ -39,7 +40,9 @@ function syncFailure(code: string | undefined, message: string): { message: stri
 type Props = {
   onOpenRepo: (path: string) => void
   activeWorkspaceId: string | null
-  onActivateWorkspace: (workspaceId: string) => void | Promise<void>
+  onActivateWorkspace: (workspaceId: string, mode?: 'replace' | 'append') => Promise<void>
+  workspaceSwitching: boolean
+  openRepoPaths: string[]
   onWorkspacesChanged: (workspaces: Workspace[]) => void
   onClone: (input: CloneInput, attach: WorkspaceAttach) => Promise<string>
   onPickDirectory?: (defaultPath?: string) => Promise<string | null>
@@ -125,6 +128,8 @@ export function WorkspacesPanel({
   onOpenRepo,
   activeWorkspaceId,
   onActivateWorkspace,
+  workspaceSwitching,
+  openRepoPaths,
   onWorkspacesChanged,
   onClone,
   onPickDirectory,
@@ -145,7 +150,9 @@ export function WorkspacesPanel({
   const [path, setPath] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [working, setBusy] = useState(false)
+  const [openingId, setOpeningId] = useState<string | null>(null)
+  const busy = working || workspaceSwitching
   const [pendingDelete, setPendingDelete] = useState(false)
   const [pendingPull, setPendingPull] = useState(false)
   const [selectedPaths, setSelectedPaths] = useState<string[]>([])
@@ -159,7 +166,11 @@ export function WorkspacesPanel({
   const [iconOpen, setIconOpen] = useState(false)
   const [iconValue, setIconValue] = useState<DraftWorkspaceIcon>({ kind: 'none' })
 
+  const openPaths = new Set(openRepoPaths.map(normalizeRepoPath))
   const selected = workspaces.find((workspace) => workspace.id === selectedId) ?? null
+  const opening = selected && openingId === selected.id
+  const allOpen = selected && selected.repos.length > 0 &&
+    selected.repos.every((repo) => openPaths.has(normalizeRepoPath(repo.path)))
   const showCreator = creating || workspaces.length === 0
   const memberCount = showCreator ? draftPaths.length : selected?.repos.length ?? 0
   const atLimit = memberCount >= WORKSPACE_REPO_LIMIT
@@ -723,6 +734,20 @@ export function WorkspacesPanel({
                     {t('workspaces.panel.repoLimit', { count: selected.repos.length, limit: WORKSPACE_REPO_LIMIT })}
                   </span>
                   <div className={styles.detailActions}>
+                  <button
+                    type="button"
+                    className={styles.openAll}
+                    disabled={busy || selected.repos.length === 0 || Boolean(allOpen)}
+                    title={t(allOpen ? 'workspaces.panel.allOpen' : 'workspaces.panel.openAllHint')}
+                    aria-busy={Boolean(opening)}
+                    onClick={() => {
+                      setOpeningId(selected.id)
+                      void onActivateWorkspace(selected.id, 'append').finally(() => setOpeningId(null))
+                    }}
+                  >
+                    {opening ? <LoaderCircle aria-hidden="true" size={14} className={styles.spinner} /> : <ToolbarIcon name="folder" size={14} />}
+                    {t(opening ? 'workspaces.panel.opening' : 'workspaces.panel.openAll')}
+                  </button>
                   <ActionMenu
                     label={t('workspaces.panel.sync')}
                     triggerContent={`${t('workspaces.panel.sync')} · ${pullLabel}`}

@@ -229,7 +229,9 @@ type Props = {
   layout: LayoutPreferences
   onLayoutChange: (patch: Partial<LayoutPreferences>) => void
   activeWorkspaceId: string | null
-  onActivateWorkspace: (workspaceId: string) => void | Promise<void>
+  onActivateWorkspace: (workspaceId: string, mode?: 'replace' | 'append') => Promise<void>
+  workspaceSwitching: boolean
+  openRepoPaths: string[]
   onWorkspacesChanged: (workspaces: Workspace[]) => void
   onCloneIntoWorkspace: (input: CloneInput, attach: { attachWorkspaceId: string | null; showTab: boolean }) => Promise<string>
   onPickDirectory?: (defaultPath?: string) => Promise<string | null>
@@ -365,6 +367,8 @@ export function Workbench({
   onLayoutChange,
   activeWorkspaceId,
   onActivateWorkspace,
+  workspaceSwitching,
+  openRepoPaths,
   onWorkspacesChanged,
   onCloneIntoWorkspace,
   onPickDirectory,
@@ -1759,6 +1763,8 @@ export function Workbench({
             onOpenRepo={onOpenRepo}
             activeWorkspaceId={activeWorkspaceId}
             onActivateWorkspace={onActivateWorkspace}
+            workspaceSwitching={workspaceSwitching}
+            openRepoPaths={openRepoPaths}
             onWorkspacesChanged={onWorkspacesChanged}
             onClone={onCloneIntoWorkspace}
             onPickDirectory={onPickDirectory}

@@ -261,8 +261,17 @@ export async function runHubsSmoke({ client, evaluate, screenshot, waitFor, dela
     const original = window.__TAURI_INTERNALS__.invoke
     window.__workspaceHubCalls = []
     window.__hubWorkspaces = []
+    const hubViews = new Map()
     window.__TAURI_INTERNALS__.invoke = async (command, args) => {
       window.__workspaceHubCalls.push([command,args])
+      if (command === 'repo_open' && args.path.startsWith('/tmp/hub-')) {
+        const base = await original(command, args)
+        const name = args.path.split('/').at(-1)
+        const view = { ...base, repo: { ...base.repo, name, repoId:name, worktree:args.path } }
+        hubViews.set(name, view)
+        return view
+      }
+      if (command === 'repo_get_state' && hubViews.has(args.repoId)) return hubViews.get(args.repoId)
       if (command === 'workspace_list') return window.__hubWorkspaces
       if (command === 'workspace_create') {
         const created = { id:'ws_hub_' + window.__hubWorkspaces.length, name:args.request.name, repos:[], createdAt:1, updatedAt:1 }
@@ -311,6 +320,16 @@ export async function runHubsSmoke({ client, evaluate, screenshot, waitFor, dela
   await picker(['/tmp/hub-two', '/tmp/hub-three'])
   await waitFor(client, `window.__hubWorkspaces[0].repos.length === 3`, 'add repository with native picker')
   await check('workspace-existing-add-deduplicated', `window.__workspaceHubCalls.filter(([name]) => name === 'workspace_add_repo').length === 3`)
+  const openAll = 'button[title="Ouvrir tous les dépôts du workspace"]'
+  await waitFor(client, `document.querySelector('${openAll}')?.disabled === false`, 'missing workspace tab')
+  await evaluate(client, `window.__beforeOpenAll = window.__workspaceHubCalls.length`)
+  await click(openAll)
+  await waitFor(client, `document.querySelector('button[title="Tous les dépôts sont déjà ouverts"]')?.disabled`, 'all workspace tabs open')
+  await check('workspace-open-only-missing', `(() => {
+    const calls = window.__workspaceHubCalls.slice(window.__beforeOpenAll)
+    const opens = calls.filter(([name]) => name === 'repo_open')
+    return opens.length === 1 && opens[0][1].path === '/tmp/hub-three' && !calls.some(([name]) => name === 'repo_close_checked')
+  })()`)
   const beforeLimit = await evaluate(client, `window.__workspaceHubCalls.filter(([name]) => name === 'workspace_add_repo').length`)
   await picker(Array.from({length:21}, (_, index) => '/tmp/hub-over-limit-' + index))
   await waitFor(client, `document.querySelector('[data-central-editor="workspaces"] [role="alert"]')?.textContent.includes('maximum 20')`, 'workspace repository limit')
