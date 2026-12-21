@@ -962,7 +962,7 @@ export default function App() {
    * progress or unresolved conflicts stays open rather than losing work.
    */
   const switchWorkspace = useCallback(
-    async (workspaceId: string) => {
+    async (workspaceId: string, mode: 'replace' | 'append' = 'replace') => {
       const target = workspacesRef.current.find((workspace) => workspace.id === workspaceId)
       if (!target || switching) {
         return
@@ -1045,56 +1045,70 @@ export default function App() {
           workspaceIds.add(view.repo.repoId)
           ordered.push(view)
         }
-        const dropped = repos.filter((entry) => !workspaceIds.has(entry.repo.repoId))
-        const closable = dropped.filter(
-          (entry) => !entry.state.operation && entry.state.conflicts.files.length === 0,
-        )
-        const closed = new Set<string>()
-        await Promise.all(
-          closable.map(async (entry) => {
-            try {
-              if (await repoCloseChecked(entry.repo.repoId)) {
-                closed.add(entry.repo.repoId)
+        if (mode === 'append') {
+          setRepos((current) => {
+            const ids = new Set(current.map((entry) => entry.repo.repoId))
+            return [...current, ...ordered.filter((entry) => !ids.has(entry.repo.repoId))]
+          })
+          setActiveWorkspaceId(workspaceId)
+          if (!activeId && ordered.length) {
+            setActiveId(ordered[0].repo.repoId)
+            setGeneration(ordered[0].generation)
+          }
+          const focus = ordered.find((entry) => entry.repo.repoId === activeId) ?? ordered[0]
+          rememberWorkspaceRepo(workspaceId, focus?.repo.repoId ?? null)
+        } else {
+          const dropped = repos.filter((entry) => !workspaceIds.has(entry.repo.repoId))
+          const closable = dropped.filter(
+            (entry) => !entry.state.operation && entry.state.conflicts.files.length === 0,
+          )
+          const closed = new Set<string>()
+          await Promise.all(
+            closable.map(async (entry) => {
+              try {
+                if (await repoCloseChecked(entry.repo.repoId)) {
+                  closed.add(entry.repo.repoId)
+                }
+              } catch {
+                // The session refused to close: keep the tab visible.
               }
+            }),
+          )
+          const kept = dropped.filter((entry) => !closed.has(entry.repo.repoId))
+          const remembered = workspaceLastRepo.current[workspaceId]
+          const focus =
+            ordered.find((entry) => entry.repo.repoId === remembered) ??
+            ordered[0] ??
+            kept[0] ??
+            null
+          setRepos([...ordered, ...kept])
+          setActiveId(focus?.repo.repoId ?? null)
+          setGeneration(focus?.generation ?? 0)
+          setDiffRequest(null)
+          setHistoryRequest(null)
+          // The workspace screen stays put so creating or opening a group
+          // keeps its detail. Everywhere else, the switch lands on the history.
+          if (view !== 'workspaces') {
+            setView('graph')
+            setGraphFocus((current) => current + 1)
+          }
+          setActiveWorkspaceId(workspaceId)
+          rememberWorkspaceRepo(workspaceId, focus?.repo.repoId ?? null)
+          if (focus) {
+            try {
+              const refreshed = await repoGetState(focus.repo.repoId)
+              upsert(refreshed, false)
             } catch {
-              // The session refused to close: keep the tab visible.
+              // The tab stays usable with the state it already has.
             }
-          }),
-        )
-        const kept = dropped.filter((entry) => !closed.has(entry.repo.repoId))
-        const remembered = workspaceLastRepo.current[workspaceId]
-        const focus =
-          ordered.find((entry) => entry.repo.repoId === remembered) ??
-          ordered[0] ??
-          kept[0] ??
-          null
-        setRepos([...ordered, ...kept])
-        setActiveId(focus?.repo.repoId ?? null)
-        setGeneration(focus?.generation ?? 0)
-        setDiffRequest(null)
-        setHistoryRequest(null)
-        // The workspace screen stays put so creating or opening a group
-        // keeps its detail. Everywhere else, the switch lands on the history.
-        if (view !== 'workspaces') {
-          setView('graph')
-          setGraphFocus((current) => current + 1)
-        }
-        setActiveWorkspaceId(workspaceId)
-        rememberWorkspaceRepo(workspaceId, focus?.repo.repoId ?? null)
-        if (focus) {
-          try {
-            const refreshed = await repoGetState(focus.repo.repoId)
-            upsert(refreshed, false)
-          } catch {
-            // The tab stays usable with the state it already has.
+          }
+          // The workspace selector and repository tabs already show success.
+          // Only report tabs that could not be closed because work is in progress.
+          if (kept.length > 0) {
+            setNotice(plural('shell.workspace.kept.one', 'shell.workspace.kept.other', kept.length))
           }
         }
         await reloadRecent()
-        // The workspace selector and repository tabs already show success.
-        // Only report tabs that could not be closed because work is in progress.
-        if (kept.length > 0) {
-          setNotice(plural('shell.workspace.kept.one', 'shell.workspace.kept.other', kept.length))
-        }
         if (failures.length > 0) {
           reportUnavailableWorkspaceRepos(
             target.id,
@@ -1111,6 +1125,7 @@ export default function App() {
     },
     [
       repos,
+      activeId,
       switching,
       rememberWorkspaceRepo,
       reloadRecent,
@@ -2115,7 +2130,9 @@ export default function App() {
                 layout={layout}
                 onLayoutChange={changeLayout}
                 activeWorkspaceId={activeWorkspaceId}
-                onActivateWorkspace={(workspaceId) => switchWorkspace(workspaceId)}
+                onActivateWorkspace={switchWorkspace}
+                workspaceSwitching={switching}
+                openRepoPaths={repos.map((entry) => entry.repo.worktree)}
                 onWorkspacesChanged={replaceWorkspaces}
                 onCloneIntoWorkspace={(input, attach) => cloneRepo(input, { ...attach, keepView: true })}
                 onPickDirectory={pickCloneDirectory}

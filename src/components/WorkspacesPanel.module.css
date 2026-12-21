@@ -28,7 +28,7 @@
 .renameForm { flex: 1; min-width: 0; }
 .renameForm input, .identity input, .pathRow input { width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text); background: var(--surface); }
 .limit, .selection { color: var(--muted); font-size: 11px; white-space: nowrap; }
-.detailActions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.detailActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
 .statusPill { flex: none; padding: 4px 8px; border-radius: var(--radius-sm); color: var(--accent-text); background: var(--accent-soft); font-size: 12px; font-weight: 600; }
 .addBar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; }
 .pathRow { display: flex; flex: 1 1 220px; gap: 8px; min-width: 0; }
@@ -37,7 +37,11 @@
 .statusHead h2, .results > h2 { margin: 0; padding: 0; color: var(--muted); font-size: 11px; font-weight: 500; }
 .results > h2 { padding: 12px 24px 8px; }
 .statusHead button { margin-left: auto; }
-.syncTrigger { min-height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--text); background: var(--surface); font-size: 12.5px; }
+.openAll { display: inline-flex; align-items: center; gap: 6px; }
+.spinner { animation: rotate 850ms linear infinite; }
+@keyframes rotate { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+.openAll, .syncTrigger { min-height: 28px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); color: var(--text); background: var(--surface); font-size: 12.5px; }
 .syncMenu { width: 280px; }
 .syncBody { display: flex; flex-direction: column; gap: 8px; padding: 4px; }
 .syncHint { margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
