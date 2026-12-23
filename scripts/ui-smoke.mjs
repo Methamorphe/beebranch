@@ -61,12 +61,13 @@ function mockScript(commits, rows, diffLines) {
     index: index % 3 === 0 ? 'M' : '.',
     worktree: index % 3 === 0 ? '.' : 'M',
   }));
+  Object.assign(statusEntries[2], { kind: 'renamed', index: 'R', origPath: 'src/old-module.ts' });
   const status = {
     branch: { oid: commits[0].sha, head: 'main', detached: false, unborn: false,
       upstream: 'origin/main', ahead: 2, behind: 1 },
     entries: statusEntries,
     ignored: [],
-    counts: { staged: 8, unstaged: 16, untracked: 5, conflicted: 0 },
+    counts: { staged: 9, unstaged: 16, untracked: 5, conflicted: 0 },
     truncated: false,
   };
   const refs = {
@@ -2233,6 +2234,10 @@ try {
   await delay(100)
   const callsAfterStage = await evaluate(client, 'window.__p1Calls ?? []')
   assertUI('stage-single-file', callsAfterStage.some(([action, args]) => action === 'stage' && args.request.selections[0].path === 'src/module-1.ts'))
+  await evaluate(client, `[...document.querySelectorAll('section[aria-label="À préparer"] button')].find(button => button.textContent.trim() === 'Tout préparer').click()`)
+  await waitFor(client, `window.__p1Calls.some(([action, args]) => action === 'stage' && args.request.selections.length > 2)`, 'stage all call')
+  const stagedPaths = await evaluate(client, `window.__p1Calls.findLast(([action]) => action === 'stage')[1].request.selections.map(item => item.path)`)
+  assertUI('stage-all-after-index-rename', stagedPaths.includes('src/module-2.ts') && stagedPaths.includes('src/module-4.ts') && !stagedPaths.includes('src/old-module.ts'))
   await evaluate(client, `(() => {
     document.querySelector('input[aria-label="Sélectionner src/module-2.ts"]').click()
     document.querySelector('input[aria-label="Sélectionner src/module-4.ts"]').click()
