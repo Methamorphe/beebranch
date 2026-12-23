@@ -834,6 +834,14 @@ export async function runRepositoryWorkspaceSmoke({ client, evaluate, screenshot
   await evaluate(client, `document.querySelector('[role="separator"][aria-label="Redimensionner À préparer et Prêts à committer"]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
   await check('status-commit-section', `document.querySelector('section[aria-label="Nouveau commit"] input[aria-label="Résumé du commit"]') !== null`)
 
+  // RM entries have already moved in the index. The old path would abort git add.
+  await evaluate(client, `window.__p1Calls = []; [...document.querySelectorAll('section[aria-label="À préparer"] button')].find(button => button.textContent.trim() === 'Tout préparer').click()`)
+  await waitFor(client, `window.__p1Calls.some(([action]) => action === 'stage')`, 'stage all call')
+  await check('stage-all-after-index-rename', `(() => {
+    const paths = window.__p1Calls.find(([action]) => action === 'stage')[1].request.selections.map(item => item.path)
+    return paths.includes('src/module-17.ts') && paths.includes('src/module-4.ts') && !paths.includes('src/old-module.ts')
+  })()`)
+
   // Space / Enter on a focused file row stage or unstage it (real CDP keys).
   const pressKey = async (key, code, windowsVirtualKeyCode, modifiers = 0, text) => {
     await client.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', key, code, windowsVirtualKeyCode, modifiers, text })
