@@ -687,6 +687,11 @@ export function RepoStatus({
   const entryPaths = (entry: StatusEntry): string[] =>
     entry.origPath ? [entry.origPath, entry.path] : [entry.path]
 
+  // Once a rename is staged, its old path is absent from the index.
+  // Only a worktree rename needs both paths for git add -A.
+  const stagePaths = (entry: StatusEntry): string[] =>
+    entry.worktree === 'R' ? entryPaths(entry) : [entry.path]
+
   const followAfterMove = (
     entry: StatusEntry,
     fromStaged: boolean,
@@ -701,11 +706,12 @@ export function RepoStatus({
 
   const stage = async (entry: StatusEntry) => {
     const follow = neighbourInGroup(navRowsRef.current, entry.path, false)
-    markFlash(entryPaths(entry))
+    const paths = stagePaths(entry)
+    markFlash(paths)
     const ok = await run(null, () =>
       indexStage(
         repoId,
-        entryPaths(entry).map((path) => ({ path, hunks: [] })),
+        paths.map((path) => ({ path, hunks: [] })),
       ),
     )
     if (ok) followAfterMove(entry, false, follow)
@@ -1189,7 +1195,7 @@ export function RepoStatus({
     if (targets.length === 0) {
       return
     }
-    const paths = [...new Set(targets.flatMap((item) => entryPaths(item.entry)))]
+    const paths = [...new Set(targets.flatMap((item) => stagePaths(item.entry)))]
     markFlash(paths)
     const ok = await run(
       null,
@@ -1255,7 +1261,7 @@ export function RepoStatus({
     if (targets.length === 0) {
       return
     }
-    const paths = [...new Set(targets.flatMap(entryPaths))]
+    const paths = [...new Set(targets.flatMap(group.staged ? entryPaths : stagePaths))]
     markFlash(paths)
     const ok = await run(null, () =>
       (group.staged ? indexUnstage : indexStage)(repoId, paths.map((path) => ({ path, hunks: [] }))))

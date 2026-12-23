@@ -61,12 +61,13 @@ function mockScript(commits, rows, diffLines) {
     index: index % 3 === 0 ? 'M' : '.',
     worktree: index % 3 === 0 ? '.' : 'M',
   }));
+  Object.assign(statusEntries[17], { kind: 'renamed', index: 'R', origPath: 'src/old-module.ts' });
   const status = {
     branch: { oid: commits[0].sha, head: 'main', detached: false, unborn: false,
       upstream: 'origin/main', ahead: 2, behind: 1 },
     entries: statusEntries,
     ignored: [],
-    counts: { staged: 8, unstaged: 16, untracked: 5, conflicted: 0 },
+    counts: { staged: 9, unstaged: 16, untracked: 5, conflicted: 0 },
     truncated: false,
   };
   const refs = {
