@@ -28,7 +28,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Cache benchmark corpora
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: target/bench-corpus
           key: bench-corpus-${{ runner.os }}-${{ hashFiles('crates/bench/src/corpus.rs') }}
@@ -71,7 +71,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Cache benchmark corpora
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: target/bench-corpus
           key: bench-corpus-nightly-${{ runner.os }}-${{ hashFiles('crates/bench/src/corpus.rs') }}
